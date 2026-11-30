@@ -103,10 +103,10 @@ Keep that terminal running. `pnpm workbench` serves **http://127.0.0.1:4190/apps
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/readme/star-history-dark.svg">
-  <img src="assets/readme/star-history-light.svg" width="100%" alt="HappyHands cumulative GitHub star growth, with stars added in the last seven days and the snapshot date">
+  <img src="assets/readme/star-history-light.svg" width="100%" alt="HappyHands cumulative GitHub star growth, with the weekly trend and snapshot date">
 </picture>
 
-Grouped by GitHub's current stargazers and their star dates; removed stars are excluded. Refreshed daily by GitHub Actions, with the snapshot date on the chart. To refresh locally, run `node scripts/update-star-history.mjs` with GitHub CLI signed in — it stores aggregates only, and keeps the previous chart when authentication or counts fail.
+GitHub star history grouped by calendar week, including the open week. The chart is a dated snapshot, not the live count above. GitHub Actions refreshes it daily. Run `node scripts/update-star-history.mjs` with GitHub CLI signed in to refresh locally; API or coverage errors retain the previous assets.
 
 </details>
 

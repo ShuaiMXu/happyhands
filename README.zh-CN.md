@@ -103,10 +103,10 @@ pnpm workbench
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/readme/star-history-dark.svg">
-  <img src="assets/readme/star-history-light.svg" width="100%" alt="HappyHands GitHub 累计 Star 增长，含近七日新增与快照日期">
+  <img src="assets/readme/star-history-light.svg" width="100%" alt="HappyHands GitHub 累计 Star 增长，含每周趋势与快照日期">
 </picture>
 
-按 GitHub 当前 stargazers 及其点星日期聚合；已取消的 star 不计入历史总数。GitHub Actions 每日刷新，图上有快照日期。本地刷新需已登录 GitHub CLI，执行 `node scripts/update-star-history.mjs`——只保存聚合数据；认证或计数失败时保留原图，不会清零。
+图表按 GitHub 星标历史的自然周聚合，含尚未结束的一周；图中是带日期的快照，不等于上方实时星标数。GitHub Actions 每日刷新。本地可登录 GitHub CLI 后运行 `node scripts/update-star-history.mjs`；接口异常或周数据不完整时保留旧图。
 
 </details>
 

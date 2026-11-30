@@ -8,30 +8,38 @@ const repository = 'ShuaiMXu/happyhands';
 const directory = fileURLToPath(new URL('../assets/readme/', import.meta.url));
 const api = args => execFileSync('gh', ['api', ...args], {encoding: 'utf8', maxBuffer: 32 * 1024 * 1024});
 const metadata = JSON.parse(api([`repos/${repository}`]));
-const timestamps = api(['-H', 'Accept: application/vnd.github.star+json', `repos/${repository}/stargazers?per_page=100`, '--paginate', '--jq', '.[].starred_at']).trim().split('\n').filter(Boolean);
-if (!timestamps.length || timestamps.some(value => !/^\d{4}-\d{2}-\d{2}T/.test(value) || !Number.isFinite(Date.parse(value)))) {
-  throw new Error('GitHub returned missing or invalid star dates; existing charts were retained.');
-}
-if (timestamps.length !== metadata.stargazers_count) {
-  throw new Error('Star count changed during collection; rerun to obtain a consistent snapshot. Existing charts were retained.');
-}
+const pages = JSON.parse(api([`repos/${repository}/stargazers/history?per_page=30`, '--paginate', '--slurp']));
 const now = new Date();
-const day = value => new Date(value).toISOString().slice(0, 10);
-const firstDay = day(Math.min(...timestamps.map(Date.parse)));
-const lastDay = day(now);
-const daily = new Map();
-for (const value of timestamps) daily.set(day(value), (daily.get(day(value)) || 0) + 1);
-let total = 0;
-const series = [];
-for (let time = Date.parse(firstDay); time <= Date.parse(lastDay); time += 86400000) {
-  const date = day(time);
-  total += daily.get(date) || 0;
-  series.push({date, stars: total});
+const date = value => new Date(value).toISOString().slice(0, 10);
+const lastDay = date(now);
+const weekSeconds = 7 * 86400;
+const created = new Date(metadata.created_at);
+if (!Number.isFinite(created.getTime()) || !Array.isArray(pages) ||
+    pages.some(page => !Array.isArray(page))) {
+  throw new Error('Invalid GitHub star history; existing charts were retained.');
 }
-const recent = timestamps.filter(value => Date.parse(value) >= now.getTime() - 7 * 86400000).length;
+const rows = pages.flat();
+const creationSunday = Date.UTC(created.getUTCFullYear(), created.getUTCMonth(),
+  created.getUTCDate() - created.getUTCDay()) / 1000;
+if (!rows.length || now.getTime() - rows[0]?.week * 1000 > (weekSeconds + 86400) * 1000 ||
+    rows.at(-1)?.week !== creationSunday || rows.some((row, index) =>
+  !Number.isSafeInteger(row?.week) || row.week < 0 || row.week * 1000 > now.getTime() ||
+  (index > 0 && rows[index - 1].week - row.week !== weekSeconds) ||
+  !Array.isArray(row.days) || row.days.length !== 7 ||
+  row.days.some(n => !Number.isSafeInteger(n) || n < 0) ||
+  !Number.isSafeInteger(row.total) || row.days.reduce((sum, n) => sum + n, 0) !== row.total
+)) {
+  throw new Error('Incomplete or invalid GitHub star history; existing charts were retained.');
+}
+let total = 0;
+const series = rows.toReversed().map(row => ({
+  date: date(row.week * 1000),
+  stars: total += row.total,
+}));
+const firstDay = series[0].date;
 const snapshot = {
-  repository, generatedAt: now.toISOString(), totalStars: total, starredInLast7Days: recent,
-  method: 'Cumulative starred_at dates of current stargazers. Removed stars are not reconstructed; this is not a historical net-count ledger.',
+  repository, generatedAt: now.toISOString(), totalStars: total,
+  method: 'GitHub star history totals by calendar week (including the open week). Not a live count.',
   series,
 };
 // Keep the first collection time when a same-day refresh finds identical data.
@@ -65,18 +73,18 @@ function chart(dark) {
     `<text x="${x(index)}" y="358" text-anchor="${index === 0 ? 'start' : index === series.length - 1 ? 'end' : 'middle'}">${series[index].date}</text>`).join('');
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 410" role="img" aria-labelledby="title description">
 <title id="title">HappyHands GitHub star growth</title>
-<desc id="description">${total} current stars as of ${lastDay}. ${recent} current stargazers added their star in the preceding seven days. Daily cumulative dates from ${firstDay}. Unstars are not reconstructed.</desc>
+<desc id="description">${total} stars in GitHub star history, collected ${lastDay}. Cumulative calendar weeks starting ${firstDay}. The last week may be incomplete.</desc>
 <rect width="1120" height="410" fill="${palette.background}"/>
 <g font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Arial,sans-serif" font-weight="400">
 <text x="78" y="48" font-size="24" fill="${palette.text}">GitHub stars</text>
 <text x="78" y="108" font-size="48" fill="${palette.text}">${total}</text>
-<text x="186" y="104" font-size="21" fill="${palette.muted}">+${recent} starred in the last 7 days</text>
+<text x="186" y="104" font-size="21" fill="${palette.muted}">in GitHub star history</text>
 <text x="1056" y="48" text-anchor="end" font-size="18" fill="${palette.muted}">Updated ${lastDay} UTC</text>
 <g font-size="18" fill="${palette.muted}">${ticks}${dates}</g>
 <path d="${line} L${right},${bottom} L${left},${bottom} Z" fill="${palette.accent}" fill-opacity="0.08"/>
 <path d="${line}" fill="none" stroke="${palette.accent}" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>
 <circle cx="${x(series.length - 1)}" cy="${y(total)}" r="4.5" fill="${palette.accent}"/>
-<text x="78" y="395" font-size="16" fill="${palette.muted}">Source: GitHub / current stargazers, grouped by date</text>
+<text x="78" y="395" font-size="16" fill="${palette.muted}">Source: GitHub star history / week starting</text>
 </g></svg>\n`;
 }
 
@@ -84,4 +92,4 @@ await mkdir(directory, {recursive: true});
 await writeFile(`${directory}/star-history.json`, JSON.stringify(snapshot, null, 2) + '\n');
 await writeFile(`${directory}/star-history-light.svg`, chart(false));
 await writeFile(`${directory}/star-history-dark.svg`, chart(true));
-console.log(`Updated ${repository}: ${total} stars; ${recent} current stargazers in the last 7 days (${lastDay} UTC).`);
+console.log(`Updated ${repository}: ${total} stars in GitHub star history (${lastDay} UTC).`);
