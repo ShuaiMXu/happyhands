@@ -40,6 +40,9 @@ import { incrementalReviewPlan,verifiedIncrementalDelta } from '../harness-core/
 import {sameRepositoryFingerprint} from '../harness-core/repository-fingerprint.js';
 import {verificationHash} from '../harness-core/verification.js';
 import {writeIncrementalCapturePlan,readIncrementalCapturePlan,selectedCapturePlan,assertIncrementalRecapture} from '../harness-core/incremental-capture.js';
+import {CURRENT_EXPERIENCE_POLICY} from '../harness-core/experience-contract.js';
+import {evidenceLevel} from '../harness-core/evidence-policy.js';
+import {nextCliCommand} from '../harness-core/next-command.js';
 
 const validId = /^[a-zA-Z0-9_-]{4,100}$/;
 function text(value, name, max = 20000) { if (typeof value !== 'string' || !value.trim() || value.length > max) throw new Error(`${name} is required (maximum ${max} characters)`); return value.trim(); }
@@ -65,6 +68,7 @@ export function managedPreviewVersionStatus(repository, manifest, session, curre
   return currentFingerprint === session.fingerprint ? 'verified' : 'preview-changed';
 }
 export function createWorkbench(root, dependencies = {}) {
+  const continuingCommands = (workflow,manifest,directory) => ({command:[process.execPath,fileURLToPath(new URL('../../scripts/harness.mjs',import.meta.url))],shell:process.platform==='win32'?'powershell':'sh',...nextCliCommand(workflow,manifest,directory)});
   const advancing = new Set();
   const jobs = createJobs(root), runRoot = join(root, '.harness', 'runs'), bindings = join(root, '.harness', 'workbench-projects'), previewSessions = new Map();
   const startingPreviews = new Map();
@@ -169,6 +173,7 @@ export function createWorkbench(root, dependencies = {}) {
   }
   async function onboard(input) {
     const config = await loadProjectConfig(text(input.configPath, 'Project configuration', 2000));
+    if (evidenceLevel(config.evidencePolicy) !== 'visual') throw Error('Technical evidence uses start, then verify.');
     assertBaselineModelCapacity(config.capturePlanDocument);
     if (!config.url) throw new Error('A runnable preview is required for review onboarding.');
     const spec = await json(config.spec), repository = await inspect(config.repo);
@@ -187,7 +192,8 @@ export function createWorkbench(root, dependencies = {}) {
       const reviewedParent=compareParent?await localRun(parent.manifest.id):null;
       const incremental=reviewedParent?incrementalReviewPlan(reviewedParent,reviewedParent.spec.designFoundation,await verifiedIncrementalDelta(reviewedParent,config.repo,{source:spec.project.source,plan:config.capturePlanDocument})):null;
       await mkdir(runRoot, { recursive: true });
-      const run = await createRun({ spec, url: config.url, outputRoot: runRoot });
+      const run = await createRun({ spec, url: config.url, outputRoot: runRoot,
+        experiencePolicy: CURRENT_EXPERIENCE_POLICY, evidencePolicy: config.evidencePolicy });
       await update({ runId: run.manifest.id, stage: 'capturing' });
       const onboarding = { config: publicProjectConfig(config), configDigest, repository, ...(input.originRunId ? { parentRunId: input.originRunId, incrementalReview: incremental } : {}) };
       if(input.fullReview===true)onboarding.fullReviewRequested=true;
@@ -214,6 +220,11 @@ export function createWorkbench(root, dependencies = {}) {
           foundationInventory = { status: 'failed', error: error.message };
         }
         await saveOnboarding(run.directory, { status: 'ready', ...onboarding, foundationInventory: { status: foundationInventory.status } });
+        const ready = await loadRun(run.directory), stage = workflowState(ready.manifest).stage;
+        if (stage === 'needs-experience-audit') {
+          await update({stage});
+          return {runId:run.manifest.id,awaiting:'experience-audit',cli:continuingCommands(workflowState(ready.manifest),ready.manifest,ready.directory)};
+        }
         await update({ stage: 'diagnosing' }); await diagnose(run.directory, incremental?.mode === 'incremental' ? incremental.skills : null,{signal,update,cwd,language:input.language});
         return { runId: run.manifest.id };
       } catch (error) {
@@ -329,7 +340,8 @@ export function createWorkbench(root, dependencies = {}) {
     if (['attest','foundation','foundation-approve'].includes(input.action)) return performAction(input);
     const run = await localRun(input.runId), primary = reviewPrimaryAction(run.manifest);
     await configFor(run);
-    if(input.action==='diagnose'&&workflowState(run.manifest).stage==='awaiting-confirmation'&&!run.manifest.plan&&!run.manifest.execution)return performAction({...input,expectedStage:'awaiting-confirmation'});
+    const stage=workflowState(run.manifest).stage;
+    if(input.action==='diagnose'&&['awaiting-confirmation','diagnosis-needs-evidence'].includes(stage)&&!run.manifest.plan&&!run.manifest.execution)return performAction({...input,expectedStage:stage});
     if (!primary || primary.kind !== input.action) throw new Error('This action is not available at the current review stage. Use the primary review action.');
     return advance({...input, expectedStage:input.expectedStage || primary.stage});
   }
@@ -340,6 +352,7 @@ export function createWorkbench(root, dependencies = {}) {
       const run = await localRun(input.runId);
       let primary = reviewPrimaryAction(run.manifest);
       if (!primary || primary.stage !== input.expectedStage) throw new Error('Review stage changed. Reload the current evidence before continuing.');
+      if (primary.kind === 'agent-command') throw Error('Continue with the commands in this review state, then reload the review.');
       const busy = (await jobs.list()).some(job => ['queued','running','cancelling'].includes(job.status) && [job.runId,job.resultRunId,job.originRunId].includes(input.runId));
       if (busy) throw new Error('A task is already running for this review. Wait for its result before continuing.');
       if (['reconnect','foundation'].includes(primary.kind)) throw new Error('Review the connection or foundation form before continuing.');
@@ -400,20 +413,27 @@ export function createWorkbench(root, dependencies = {}) {
   // action may start the shared change pipeline after the user has read that plan.
   async function prepareChangeRequest({config, repository, spec, findingId, reason, parentRunId, request}, context) {
     await mkdir(runRoot, {recursive:true});
-    const next = await createRun({spec, url:config.url, outputRoot:runRoot});
+    const next = await createRun({spec, url:config.url, outputRoot:runRoot,
+      experiencePolicy:CURRENT_EXPERIENCE_POLICY,evidencePolicy:config.evidencePolicy});
     await context.update({resultRunId:next.manifest.id, stage:'capturing'});
     await saveOnboarding(next.directory, {status:'capturing', config:publicProjectConfig(config), configDigest:createHash('sha256').update(await readFile(config.configPath)).digest('hex'), repository, ...(parentRunId ? {parentRunId} : {})});
     await mkdir(bindings, {recursive:true}); await writeJson(join(bindings, next.manifest.id+'.json'), {configPath:config.configPath});
     try {
       await capture(config, next.directory, 'before', null, context.signal);
-      await diagnose(next.directory);
-      await confirmFinding(next.directory, findingId, 'supported', reason);
       if (request) {
         const annotation = imageBytes(request.annotation);
         if (annotation) await writeFile(join(next.directory, 'canvas-reference.png'), annotation);
         await writeJson(join(next.directory,'change-request.json'), {...request, annotation:undefined, annotationPath:annotation?'canvas-reference.png':null});
 
       }
+      const ready = await loadRun(next.directory), stage = workflowState(ready.manifest).stage;
+      if (stage === 'needs-experience-audit') {
+        await saveOnboarding(next.directory, {...ready.manifest.onboarding,status:'ready'});
+        await context.update({stage});
+        return {runId:next.manifest.id,awaiting:'experience-audit',cli:continuingCommands(workflowState(ready.manifest),ready.manifest,ready.directory)};
+      }
+      await diagnose(next.directory);
+      await confirmFinding(next.directory, findingId, 'supported', reason);
       await savePlan(next.directory, findingId);
       await saveOnboarding(next.directory, {...(await loadRun(next.directory)).manifest.onboarding, status:'ready'});
       return {runId:next.manifest.id, awaiting:'plan-confirmation'};
@@ -675,7 +695,8 @@ export function createWorkbench(root, dependencies = {}) {
     } catch (error) { connectionError = error.message; }
     let verificationError=null;
     if(run.manifest.verificationEvidence)try{await readVerificationEvidence(run.directory,run.manifest);}catch(error){verificationError=error.message;run.manifest.verificationIntegrity='invalid';}
-    return { verificationError, workflow: run.manifest.judgmentWithdrawal?workflowState(run.manifest):verificationError?{stage:'verification-invalid',blocked:true,reason:verificationError,next:'Collect fresh evidence'}:workflowState(run.manifest), project, connectionError, judgment: run.manifest.judgment, judgmentWithdrawal:run.manifest.judgmentWithdrawal||null, reviewAttachments: run.manifest.reviewAttachments || [], verificationEvidence:run.manifest.verificationEvidence||null, reviewHistory:run.manifest.visualReviewHistory||[], reviews: await Promise.all((run.manifest.visualReviews || []).filter(item=>item.skillId!=='visual-qa-evaluator'||visualReviewFor(run.manifest,item.skillId)).map(item=>json(runFilePath(run.directory,item.path)))), jobs: (await jobs.list()).filter(job => job.runId === runId || job.resultRunId === runId || job.originRunId === runId) };
+    const workflow = run.manifest.judgmentWithdrawal?workflowState(run.manifest):verificationError?{stage:'verification-invalid',blocked:true,reason:verificationError,next:'Collect fresh evidence'}:workflowState(run.manifest);
+    return { verificationError, workflow, cli:continuingCommands(workflow,run.manifest,run.directory), project, connectionError, judgment: run.manifest.judgment, judgmentWithdrawal:run.manifest.judgmentWithdrawal||null, reviewAttachments: run.manifest.reviewAttachments || [], verificationEvidence:run.manifest.verificationEvidence||null, reviewHistory:run.manifest.visualReviewHistory||[], reviews: await Promise.all((run.manifest.visualReviews || []).filter(item=>item.skillId!=='visual-qa-evaluator'||visualReviewFor(run.manifest,item.skillId)).map(item=>json(runFilePath(run.directory,item.path)))), jobs: (await jobs.list()).filter(job => job.runId === runId || job.resultRunId === runId || job.originRunId === runId) };
   }
   async function startPreview(runId) {
     const run = await localRun(runId), config = await configFor(run);

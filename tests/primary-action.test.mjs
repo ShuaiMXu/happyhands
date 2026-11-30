@@ -30,9 +30,10 @@ async function advance(service,stage,extra={}){const job=await service.advance({
 async function planned(t){const result=await fixture(t);await advance(result.service,'awaiting-confirmation',{confirmed:true,findingId:'TEST_FINDING',note:'Make the fixture action explicit'});return result;}
 
 test('every reachable workflow stage has exactly one translated primary action',()=>{
- const stages=['needs-baseline','needs-diagnosis','awaiting-confirmation','needs-plan','needs-execution','needs-after-capture','needs-structural-evaluation','needs-visual-qa','awaiting-judgment','complete','onboarding-failed','finding-stale','execution-failed','boundary-breached','visual-qa-needs-evidence','visual-qa-failed','needs-absent-baseline','needs-foundation-approval','needs-first-render-plan'];
+ const stages=['needs-baseline','needs-experience-audit','needs-design-decision','needs-diagnosis-report','diagnosis-needs-evidence','needs-diagnosis','awaiting-confirmation','needs-plan','needs-execution','needs-after-capture','needs-structural-evaluation','needs-visual-qa','awaiting-judgment','complete','onboarding-failed','finding-stale','execution-failed','boundary-breached','visual-qa-needs-evidence','visual-qa-failed','needs-absent-baseline','needs-foundation-approval','needs-first-render-plan'];
  for(const stage of stages){const action=primaryActionForStage(stage);assert.equal(action.stage,stage);assert.ok(action.kind);assert.ok(messages[action.label],action.label);assert.ok(messages[action.description],action.description);}
  assert.equal(primaryActionForStage('unknown'),null);
+ const diagnosis=primaryActionForStage('complete',{completionKind:'diagnosis'});assert.equal(diagnosis.kind,'agent-command');assert.equal(diagnosis.label,'查看诊断报告');assert.ok(messages[diagnosis.label]);assert.ok(messages[diagnosis.description]);
 });
 test('scope confirmation prepares a durable plan without executing; action overrides cannot bypass approval',async t=>{
  const {service}=await fixture(t);
