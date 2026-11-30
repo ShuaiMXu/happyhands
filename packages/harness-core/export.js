@@ -105,6 +105,7 @@ function insideRoot(root, target) {
 // worktree and drop the absolute path.
 function publicManifest(manifest) {
   const copy = structuredClone(manifest);
+  delete copy.lockFence;
   delete copy.reviewCosts;delete copy.reviewBatchResults; // Private raw model/cost artifacts are not display-copy imports.
   if (copy.execution) {
     copy.execution = {

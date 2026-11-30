@@ -1,0 +1,89 @@
+name: Live Adapter Smoke Matrix
+on:
+  workflow_dispatch:
+    inputs:
+      adapter:
+        description: "Model adapter to smoke-test (codex, claude-code, anthropic, openai)"
+        required: true
+        default: "anthropic"
+        type: choice
+        options:
+          - anthropic
+          - openai
+          - claude-code
+          - codex
+      model:
+        description: "Optional explicit vision-capable model ID"
+        required: false
+        default: ""
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: "11.19.0"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Verify credentials and run 1-image vision transport probe
+        env:
+          ADAPTER: ${{ inputs.adapter }}
+          MODEL_ID: ${{ inputs.model }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          HAPPYHANDS_CLAUDE_VISION_MODEL: ${{ inputs.model || 'claude-sonnet-4-5-20250929' }}
+        run: |
+          node --input-type=module -e '
+            import { mkdtemp, mkdir, writeFile, rm } from "node:fs/promises";
+            import { tmpdir } from "node:os";
+            import { join } from "node:path";
+            import { execFile } from "node:child_process";
+            import { promisify } from "node:util";
+            import sample from "./examples/happyclaw-site/experience.json" with { type: "json" };
+            import { createRun, saveCapture, saveEvaluation, confirmFinding } from "./packages/harness-core/store.js";
+            import { reviewCostReport } from "./packages/harness-core/review-costs.js";
+
+            const exec = promisify(execFile);
+            const adapter = process.env.ADAPTER;
+            if (adapter === "anthropic" && !process.env.ANTHROPIC_API_KEY) {
+              console.log("SKIPPED (not a pass): ANTHROPIC_API_KEY secret is not configured.");
+              process.exit(0);
+            }
+            if (adapter === "openai" && !process.env.OPENAI_API_KEY) {
+              console.log("SKIPPED (not a pass): OPENAI_API_KEY secret is not configured.");
+              process.exit(0);
+            }
+            const root = await mkdtemp(join(tmpdir(), "hh-live-smoke-"));
+            try {
+              const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aZ1sAAAAASUVORK5CYII=", "base64");
+              const run = await createRun({ spec: structuredClone(sample), url: "http://127.0.0.1:4190/", outputRoot: root });
+              for (const phase of ["before", "after"]) {
+                if (phase === "after") await confirmFinding(run.directory, sample.findings[0].id, "supported", "Smoke probe fixture");
+                await mkdir(join(run.directory, phase));
+                await writeFile(join(run.directory, phase, "desktop.png"), png);
+                await saveCapture(run.directory, phase, { viewports: { desktop: { width: 1, height: 1, status: 200, screenshot: `${phase}/desktop.png`, dom: { h1: ["Smoke"], actions: [] } } } });
+              }
+              await saveEvaluation(run.directory, { status: "smoke-fixture" });
+              const modelArgs = process.env.MODEL_ID ? ["--model", process.env.MODEL_ID] : [];
+              const preflight = JSON.parse((await exec(process.execPath, ["scripts/harness.mjs", "model-review", "--run", run.directory, "--agent", adapter, ...modelArgs, "--preflight-only", "true"])).stdout);
+              console.log("Preflight:", JSON.stringify(preflight, null, 2));
+              if (adapter === "anthropic" || adapter === "openai") {
+                const probe = JSON.parse((await exec(process.execPath, ["scripts/harness.mjs", "model-review", "--run", run.directory, "--agent", adapter, ...modelArgs, "--probe-vision", "true", "--max-model-calls", "1"])).stdout);
+                const costs = await reviewCostReport(run.directory);
+                console.log("Live probe:", JSON.stringify({ probe, costs }, null, 2));
+                if (probe.status !== "vision-probe-passed" || costs.totals.calls !== 1) throw new Error("Live vision probe did not settle cleanly.");
+              }
+            } finally {
+              await rm(root, { recursive: true, force: true });
+            }
+          '

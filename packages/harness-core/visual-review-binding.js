@@ -37,7 +37,7 @@ export async function bindVisualReview(run,review,path,expectedHashes={}){
   safeReviewPath({skillId:review.skillId,path});
   const bytes=await readVerificationFile(run.directory,path,1024*1024),reviewHash=verificationHash(bytes);
   if(JSON.stringify(JSON.parse(bytes))!==JSON.stringify(review))throw Error('Visual review artifact changed while saving.');
-  const referenced=[...review.screenshotRefs,...review.findings.flatMap(finding=>finding.screenshotRefs||[])];
+  const referenced=[...review.screenshotRefs,...review.findings.flatMap(finding=>finding.screenshotRefs||[]),...(review.unchangedRegressionControls||[]).flatMap(control=>[control.before,control.after])];
   const attachmentPaths=new Set();
   const allowed=new Set([...Object.values(run.manifest.captures||{}).flatMap(captureOriginals),...(run.manifest.verificationRecords||[]).flatMap(record=>record.images.map(image=>image.path))]);
   for(const attachment of run.manifest.reviewAttachments||[])if(review.attachmentRefs?.includes(attachment.id)){allowed.add(attachment.path);referenced.push(attachment.path,attachment.screenshot);attachmentPaths.add(attachment.path);attachmentPaths.add(attachment.screenshot);}
@@ -90,7 +90,7 @@ export async function readVisualReviewBinding(run,reference,{requireBound=false,
     if(typeof original.path!=='string'||paths.has(original.path)||!/^[a-f0-9]{64}$/.test(original.hash||''))throw Error('Invalid visual review original binding.');paths.add(original.path);
     if(checkOriginals&&verificationHash(await readVerificationFile(run.directory,original.path,24*1024*1024))!==original.hash)throw Error('Visual review original changed; capture and review again.');
   }
-  if(review.screenshotRefs.some(path=>!paths.has(path))||review.findings.some(finding=>(finding.screenshotRefs||[]).some(path=>!paths.has(path))))throw Error('Visual review evidence binding is incomplete.');
+  if(review.screenshotRefs.some(path=>!paths.has(path))||review.findings.some(finding=>(finding.screenshotRefs||[]).some(path=>!paths.has(path)))||(review.unchangedRegressionControls||[]).some(control=>!paths.has(control.before)||!paths.has(control.after)))throw Error('Visual review evidence binding is incomplete.');
   if(review.attempt){
     if(retryDepth>=32)throw Error('Review retry lineage exceeds its inspection bound.');
     const attempt=review.attempt,parent=(run.manifest.visualReviewHistory||[]).find(item=>item.path===attempt.previousReviewPath);

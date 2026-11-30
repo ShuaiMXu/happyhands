@@ -70,7 +70,10 @@ export function capturedTaskContext(entry) {
     scroll: entry.dom?.scroll,
     language: entry.dom?.language,
     appearance: entry.dom?.appearance,
-    scrollSurface: entry.plannedScrollSurface || null
+    scrollSurface: entry.plannedScrollSurface || null,
+    ...(entry.fontScale !== undefined && entry.fontScale !== 1 ? { fontScale: entry.fontScale } : {}),
+    ...(entry.zoom !== undefined && entry.zoom !== 1 ? { zoom: entry.zoom } : {}),
+    ...(entry.configuredColorScheme ? { configuredColorScheme: entry.configuredColorScheme } : {})
   };
 }
 

@@ -6,8 +6,35 @@ import {readVerificationFile} from './verification.js';
 
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 const allowed = new Set(['.md','.css','.scss','.json','.js','.jsx','.ts','.tsx','.astro','.vue','.svelte','.html']);
-export const designSourcesDigest = refs => hash(JSON.stringify(refs || []));
-export const designSourceRefs=run=>[...(run.manifest.onboarding?.config?.designSources||[]),...(run.manifest.selectedReferences||[])];
+const canonicalSourceRef = ({ path, sha256, bytes, id, ...rest }) => id ? { id, path, sha256, bytes, ...rest } : { path, sha256, bytes };
+export const designSourcesDigest = refs => hash(JSON.stringify((refs || []).map(canonicalSourceRef)));
+export const designSourceRefs=run=>[...(run.manifest.onboarding?.config?.designSources||[]).map(canonicalSourceRef),...(run.manifest.selectedReferences||[])];
+
+export async function freezeLocalDesignSources(runDirectory, repo, refs = []) {
+  if (!refs.length) return [];
+  const root = await realpath(repo);
+  const folder = join(runDirectory, 'frozen-design-sources');
+  await mkdir(folder, { recursive: true });
+  if (await realpath(folder) !== join(await realpath(runDirectory), 'frozen-design-sources')) {
+    throw Error('Frozen design source storage cannot use symlinks.');
+  }
+  const frozen = [];
+  for (const ref of refs) {
+    const ext = extname(ref.path).toLowerCase() || '.txt';
+    const frozenRel = `frozen-design-sources/${ref.sha256}${ext}`;
+    const bytes = await readFile(resolve(root, ref.path));
+    if (hash(bytes) !== ref.sha256) throw Error('Design source changed before snapshot freeze: ' + ref.path);
+    try {
+      await writeFile(join(runDirectory, frozenRel), bytes, { flag: 'wx' });
+    } catch (error) {
+      if (error.code !== 'EEXIST') throw error;
+      const existing = await readVerificationFile(runDirectory, frozenRel, 512 * 1024);
+      if (hash(existing) !== ref.sha256) throw Error('Frozen design source snapshot tampered: ' + frozenRel);
+    }
+    frozen.push({ ...canonicalSourceRef(ref), frozenPath: frozenRel });
+  }
+  return frozen;
+}
 export async function collectDesignSources(repo, paths, {maxPaths=12}={}) {
   if (!Array.isArray(paths) || paths.length > maxPaths) throw Error('Select at most 12 design source paths.');
   const root = await realpath(repo), files = new Map(); let total = 0;
@@ -30,14 +57,32 @@ export async function collectDesignSources(repo, paths, {maxPaths=12}={}) {
 }
 export async function designSourceContext(run) {
   const config = run.manifest.onboarding?.config, refs = config?.designSources || [];
-  if(refs.length){const current = await collectDesignSources(config.repo,config.designSourcePaths||refs.map(ref=>ref.path),{maxPaths:config.designSourcePaths?12:128});
-  if (designSourcesDigest(current) !== designSourcesDigest(refs)) throw Error('Selected design sources changed; start a fresh review.');}
-  const local=await Promise.all(refs.map(async ref => {
-    const bytes = await readFile(resolve(config.repo,ref.path));
-    if (hash(bytes) !== ref.sha256) throw Error('Design source changed: '+ref.path);
-    return {...ref,content:bytes.toString('utf8')};
+  let repoAccessible = false;
+  if (refs.length && config?.repo) {
+    try {
+      await realpath(config.repo);
+      repoAccessible = true;
+    } catch (error) {
+      if (!['ENOENT', 'ENOTDIR'].includes(error.code)) throw error;
+    }
+  }
+  if (refs.length && repoAccessible) {
+    const current = await collectDesignSources(config.repo, config.designSourcePaths || refs.map(ref => ref.path), { maxPaths: config.designSourcePaths ? 12 : 128 });
+    if (designSourcesDigest(current) !== designSourcesDigest(refs)) throw Error('Selected design sources changed; start a fresh review.');
+  }
+  const local = await Promise.all(refs.map(async ref => {
+    let bytes;
+    if (repoAccessible) {
+      bytes = await readFile(resolve(config.repo, ref.path));
+    } else if (ref.frozenPath && run?.directory) {
+      bytes = await readVerificationFile(run.directory, ref.frozenPath, 512 * 1024);
+    } else {
+      throw Error('Original repository directory is unavailable and no frozen snapshot was recorded for ' + ref.path);
+    }
+    if (hash(bytes) !== ref.sha256) throw Error('Design source changed: ' + ref.path);
+    return { ...canonicalSourceRef(ref), content: bytes.toString('utf8') };
   }));
-  return [...local,...await selectedReferenceContext(run)];
+  return [...local, ...await selectedReferenceContext(run)];
 }
 export async function designSourceBrief(run) {
   const sources = await designSourceContext(run);

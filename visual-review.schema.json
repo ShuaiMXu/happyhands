@@ -709,6 +709,23 @@
           "uniqueItems": true
         }
       }
+    },
+    "unchangedRegressionControls": {
+      "type": "array",
+      "maxItems": 256,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["stateId", "configurationId", "before", "after", "sha256", "role"],
+        "properties": {
+          "stateId": { "type": "string", "minLength": 1 },
+          "configurationId": { "type": "string", "minLength": 1 },
+          "before": { "type": "string", "minLength": 1 },
+          "after": { "type": "string", "minLength": 1 },
+          "sha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+          "role": { "const": "pixel-and-dom-identical-regression-control-not-an-improvement" }
+        }
+      }
     }
   }
 }

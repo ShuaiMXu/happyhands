@@ -13,7 +13,8 @@ const encode=value=>JSON.stringify(value,null,2)+'\n';
 const validId=id=>/^[a-f0-9]{64}$/.test(id||'');
 // Snapshot source state, not case decisions. Subsequent reviews/judgments invalidate old admissions.
 export function caseSource(manifest){
- const {experienceCases,experienceCaseAdmissions,...source}=manifest;
+ const {experienceCases,experienceCaseAdmissions,lockFence,...source}=manifest;
+ void lockFence;
  return source;
 }
 async function evidence(run){

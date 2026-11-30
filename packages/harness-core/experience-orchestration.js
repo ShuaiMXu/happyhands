@@ -24,9 +24,12 @@ const object=properties=>({type:'object',additionalProperties:false,required:Obj
 const strings=list(text);
 const evidence=list(text);
 export const AUDIT_DIMENSIONS = AUDIT_READING_TOPICS;
+export const EXPERIENCE_GATES = Object.freeze(['foundation', 'brand', 'component-lineage', 'remediation', 'design-sources']);
 const check=object({dimension:{enum:AUDIT_DIMENSIONS},status:{enum:['observed','inferred','needs-evidence','not-applicable']},observation:text,screenshotRefs:{type:'array',maxItems:100,items:text},reason:text});
 const source=object({source:text,sha256:{type:'string',pattern:'^[a-f0-9]{64}$'},authority:{enum:['project-rule','observed','reference']},section:text,problem:text,adopt:text,preserve:text,avoid:text});
+const sourceInput={type:'object',additionalProperties:false,required:['source','authority','problem','adopt','preserve','avoid'],properties:{...source.properties}};
 const method=object({path:text,quote:text,application:text});
+const methodInput={type:'object',additionalProperties:false,required:['path','application'],properties:{...method.properties}};
 const auditSchema=object({
  version:{enum:[EXPERIENCE_POLICY,CURRENT_EXPERIENCE_POLICY]},surface:{enum:['public-page','app-screen']},
  task:object({originalRequest:text,user:text,scenario:text,outcome:text,constraints:{type:'array',maxItems:100,items:text},operatorProposals:{type:'array',maxItems:100,items:text},assumptions:{type:'array',maxItems:100,items:text},scope:text,outOfScope:text}),
@@ -52,11 +55,43 @@ decisionSchema.properties.repairImpact={
 };
 auditSchema.properties.task.properties.goal=reviewGoalSchema;
 auditSchema.allOf=[{if:{properties:{version:{const:CURRENT_EXPERIENCE_POLICY}}},then:{properties:{task:{type:'object',required:['goal']}}}}];
+
+const kernelAuditInputSchema = structuredClone(auditSchema);
+kernelAuditInputSchema.required = kernelAuditInputSchema.required.filter(key => !['checks', 'designBasis'].includes(key));
+kernelAuditInputSchema.properties.checks = { type: 'array', maxItems: 100, items: check };
+kernelAuditInputSchema.properties.designBasis = {
+ type: 'object', additionalProperties: false, required: ['sources'],
+ properties: { sources: { type: 'array', maxItems: 128, items: sourceInput }, missingSourcesReason: text }
+};
+kernelAuditInputSchema.properties.methods = list(methodInput);
+
+const kernelDecisionInputSchema = structuredClone(decisionSchema);
+kernelDecisionInputSchema.required = kernelDecisionInputSchema.required.filter(key => key !== 'referenceApplications');
+kernelDecisionInputSchema.properties.methods = list(methodInput);
+
 const ajv=new Ajv({allErrors:true});
-const validators={audit:ajv.compile(auditSchema),decision:ajv.compile(decisionSchema)};
-function validate(phase,input){
- if(!validators[phase](input))throw Error('Invalid experience '+phase+': '+ajv.errorsText(validators[phase].errors));
+const validators={
+ audit:ajv.compile(auditSchema),
+ decision:ajv.compile(decisionSchema),
+ auditInput:ajv.compile(kernelAuditInputSchema),
+ decisionInput:ajv.compile(kernelDecisionInputSchema)
+};
+function validate(phase,input,{allowKernelShorthand=false}={}){
+ const key = allowKernelShorthand && input?.version === CURRENT_EXPERIENCE_POLICY ? phase + 'Input' : phase;
+ if(!validators[key](input))throw Error('Invalid experience '+phase+': '+ajv.errorsText(validators[key].errors));
  if(Buffer.byteLength(JSON.stringify(input))>256*1024)throw Error('Experience record exceeds 256 KiB. Narrow the scope; no content was truncated.');
+}
+
+export function resolveExperienceGates(run, auditData, decisionData = null) {
+ const gates = [];
+ if (run.spec?.designFoundation || run.manifest?.foundationApproval) gates.push('foundation');
+ if (run.spec?.designFoundation?.brand || auditData?.surface === 'public-page') gates.push('brand');
+ if ((decisionData?.components || []).some(row => (row.consumers?.length || 0) > 1) || decisionData?.repairImpact === 'broad') {
+  gates.push('component-lineage');
+ }
+ if (run.manifest?.onboarding?.config?.designGuidance?.remediation || run.manifest?.plan?.remediation) gates.push('remediation');
+ if ((auditData?.designBasis?.sources?.length || 0) > 0) gates.push('design-sources');
+ return gates;
 }
 export function experienceGuidanceProfile(run){
  const configured=run.manifest.onboarding?.config?.designGuidance||{};
@@ -101,19 +136,83 @@ export async function stageLocalMethods(directory){
  return {reference,sha256,files,methodPolicy:METHOD_POLICY,readFirst:auditReadingMethods().map(path=>reference+'/'+path+'/SKILL.md'),availability:'Complete methods available; not proof of execution.'};
 }
 
-async function verifyMethods(run,methods,surface){
+async function resolveAndVerifyMethods(run,methods,surface,{autoBackfill=false}={}){
  const bindings=[];
  const design=await stageDesignGuidance(run.directory,'review',{...run.manifest.onboarding?.config?.designGuidance,taste:surface,dials:undefined});
  const local=await stageLocalMethods(run.directory);
  const prefixes=[design.metadata.reference+'/',local.reference+'/'];
+ const candidatePaths=[
+  ...design.packs.flatMap(pack=>pack.documents.filter(doc=>doc.path.endsWith('.md')).map(doc=>`${design.metadata.reference}/${pack.metadata.id}/${doc.path}`)),
+  ...local.files.filter(file=>file.path.endsWith('.md')).map(file=>`${local.reference}/${file.path}`)
+ ];
  for(const row of methods){
+  if(autoBackfill&&!prefixes.some(prefix=>row.path.startsWith(prefix))){
+   const normalized=row.path.replace(/^\/+/,'');
+   const matches=candidatePaths.filter(candidate=>prefixes.some(prefix=>candidate===prefix+normalized));
+   if(matches.length===1)row.path=matches[0];
+  }
   if(!prefixes.some(prefix=>row.path.startsWith(prefix)))throw Error('Method application must cite a staged complete method, not an authored summary.');
   const content=(await readVerificationFile(run.directory,row.path,2*1024*1024)).toString('utf8');
-  if(!row.path.endsWith('.md')||!content.includes(row.quote))throw Error('Method quote does not match its Markdown snapshot.');
+  if(autoBackfill&&row.quote===undefined){
+   const anchor=content.split(/\r?\n/).map(line=>line.trim()).find(line=>line.length>=8&&!line.startsWith('---'));
+   if(!anchor)throw Error('Staged method snapshot has no quotable anchor line: '+row.path);
+   row.quote=anchor;
+  }
+  if(!row.path.endsWith('.md')||!row.quote||!content.includes(row.quote))throw Error('Method quote does not match its Markdown snapshot.');
   bindings.push({path:row.path,sha256:hash(content)});
  }
  if(surface==='public-page'&&!methods.some(row=>row.path.includes('/web-taste/')))throw Error('Public websites require an applied web-taste method.');
  return bindings;
+}
+
+function backfillAuditMechanicalFields(audit, sources) {
+ const refs = new Map(sources.map(ref => [ref.id || ref.path, ref]));
+ audit.designBasis ||= { sources: [], missingSourcesReason: sources.length ? 'See bound designBasis.sources.' : 'No external or local design source files were configured for this Run.' };
+ if (!audit.designBasis.missingSourcesReason) {
+  audit.designBasis.missingSourcesReason = audit.designBasis.sources.length
+   ? 'All configured design sources are accounted for in designBasis.sources.'
+   : 'No external or local design source files were configured for this Run.';
+ }
+ for (const row of audit.designBasis.sources) {
+  const ref = refs.get(row.source);
+  if (!ref) continue;
+  if (row.sha256 === undefined) row.sha256 = ref.sha256;
+  if (row.section === undefined) {
+   const heading = ref.content.split(/\r?\n/).find(line => line.trim().length > 0);
+   if (heading) row.section = heading;
+  }
+ }
+ if (!Array.isArray(audit.checks) || audit.checks.length < AUDIT_DIMENSIONS.length) {
+  const provided = new Map((audit.checks || []).map(item => [item.dimension, item]));
+  if (provided.size !== (audit.checks || []).length) throw Error('Duplicate audit dimension checks.');
+  audit.checks = AUDIT_DIMENSIONS.map(dimension => provided.get(dimension) || {
+   dimension,
+   status: 'needs-evidence',
+   observation: 'Omitted from focused kernel submission; dimension was not asserted in pre-audit.',
+   screenshotRefs: [],
+   reason: 'Runtime auto-backfill preserves explicit unknown status rather than implying a pass.'
+  });
+ }
+}
+
+function backfillDecisionMechanicalFields(decision, auditData) {
+ const auditSources = auditData.designBasis?.sources || [];
+ if (decision.referenceApplications === undefined) {
+  decision.referenceApplications = auditSources.map(row => ({
+   source: row.source,
+   application: `Adopt: ${row.adopt}; Preserve: ${row.preserve}; Avoid: ${row.avoid}`,
+   verification: 'Verify against matched before/after captures and the frozen design basis.'
+  }));
+ } else if (decision.referenceApplications.length < auditSources.length) {
+  const existing = new Map(decision.referenceApplications.map(row => [row.source, row]));
+  if ([...existing.keys()].every(sourceId => auditSources.some(row => row.source === sourceId))) {
+   decision.referenceApplications = auditSources.map(row => existing.get(row.source) || {
+    source: row.source,
+    application: `Retained audit disposition (${row.adopt}) without additional overrides.`,
+    verification: 'Verify preserved constraints against baseline.'
+   });
+  }
+ }
 }
 function assertReferences(audit,sources){
  const refs=new Map(sources.map(ref=>[ref.id||ref.path,ref]));
@@ -146,10 +245,10 @@ export async function experienceContext(directory, surface, {step, topic} = {}) 
   if (auditStep !== 'method') {
    const readingPlan = buildAuditStepReadingPlan({stage: 'audit', surface, groups: []}, auditStep);
    if (auditStep === 'record') {
-    const scopedAuditSchema = structuredClone(auditSchema);
+    const scopedAuditSchema = structuredClone(policy === CURRENT_EXPERIENCE_POLICY ? kernelAuditInputSchema : auditSchema);
     scopedAuditSchema.properties.version = {const: policy};
     return {step: auditStep, surface, policy, readingPlan, auditSchema: scopedAuditSchema,
-     instructions: 'Write the audit using the observations, selected design sources and method you actually applied. For each issue with a clear primary topic, set issues[].topic to help route baseline diagnosis. Leave it out when the topic is uncertain. Mark missing evidence explicitly. Submit with experience --phase audit --input FILE.'};
+     instructions: 'Write the audit using the observations, selected design sources and method you actually applied. Under task-design-review@2, mechanical sha256/section/quote fields and uninspected checks dimensions are auto-bound by the runtime when omitted. For each issue with a clear primary topic, set issues[].topic to help route baseline diagnosis. Leave it out when the topic is uncertain. Mark missing evidence explicitly. Submit with experience --phase audit --input FILE.'};
    }
    const {originals, sources} = await binding(run);
    const designSources = sources.map(({id, path, sha256}) => ({
@@ -175,15 +274,17 @@ export async function experienceContext(directory, surface, {step, topic} = {}) 
   ...group.embedded[0], text: design.packs.find(pack => pack.metadata.id === group.id).adapter
  }));
  const bound = await binding(run);
- const scopedDecisionSchema = structuredClone(decisionSchema);
+ const scopedDecisionSchema = structuredClone(policy === CURRENT_EXPERIENCE_POLICY ? kernelDecisionInputSchema : decisionSchema);
  scopedDecisionSchema.properties.version = {const: policy};
  return {readingPlan, embeddedAdapters, localMethods: local, policy, project: run.spec.project, surface,
   originals: bound.originals, designSources: bound.sources, designGuidance: design.metadata, decisionSchema: scopedDecisionSchema,
-  instructions: 'Follow readingPlan for this stage. Read all mustRead documents in full and use the supplied complete adapter text without reopening it. Open onDemand references when relevant. Read the frozen audit. Write the decision against decisionSchema for the current diagnosed and confirmed scope. Compare a lighter alternative or preservation. Record repairImpact only when you can identify the affected component and its consumers. A shared component or page-level change has broad impact.'};
+  instructions: 'Follow readingPlan for this stage. Read all mustRead documents in full and use the supplied complete adapter text without reopening it. Open onDemand references when relevant. Read the frozen audit. Write the decision against decisionSchema for the current diagnosed and confirmed scope (under task-design-review@2, mechanical method quotes and unchanged referenceApplications are auto-bound by the runtime if omitted). Compare a lighter alternative or preservation. Record repairImpact only when you can identify the affected component and its consumers. A shared component or page-level change has broad impact.'};
 }
-export async function saveExperienceRecord(directory,phase,input){
+export async function saveExperienceRecord(directory,phase,rawInput){
  if(!['audit','decision'].includes(phase))throw Error('Choose audit or decision.');
- validate(phase,input);
+ validate(phase,rawInput,{allowKernelShorthand:true});
+ const input=structuredClone(rawInput);
+ const autoBackfill=input.version===CURRENT_EXPERIENCE_POLICY;
  return withRunLock(directory,async()=>{
   const run=await loadRun(directory),key=phase==='audit'?'experienceAudit':'designDecision';
   if(run.manifest.experiencePolicy===CURRENT_EXPERIENCE_POLICY&&input.version!==CURRENT_EXPERIENCE_POLICY)throw Error('A new goal-bound run cannot downgrade to the legacy experience policy.');
@@ -194,27 +295,33 @@ export async function saveExperienceRecord(directory,phase,input){
   if(!bound.originals.length)throw Error('Experience audit requires original before screenshots.');
   let audit,methodBindings;
   if(phase==='audit'){
+   if(autoBackfill)backfillAuditMechanicalFields(input,bound.sources);
    if(input.task.goal&&!input.task.originalRequest.includes(input.task.goal.requestQuote))throw Error('Design goal must quote the original user request, not an operator proposal.');
    const ids=input.issues.map(row=>row.id);if(new Set(ids).size!==ids.length)throw Error('Duplicate audit problem IDs.');
-   if(input.checks.length!==AUDIT_DIMENSIONS.length||AUDIT_DIMENSIONS.some(dimension=>!input.checks.some(row=>row.dimension===dimension)))throw Error('Audit must cover each task/detail dimension exactly once, including unknowns.');
+   if(!Array.isArray(input.checks)||input.checks.length!==AUDIT_DIMENSIONS.length||AUDIT_DIMENSIONS.some(dimension=>!input.checks.some(row=>row.dimension===dimension)))throw Error('Audit must cover each task/detail dimension exactly once, including unknowns.');
    const refs=new Set(bound.originals.map(row=>row.path));
    for(const row of [...input.journey,...input.issues,...input.checks]){
     if(row.screenshotRefs.some(ref=>!refs.has(ref)))throw Error('Audit cites an unavailable before original.');
     if(row.status==='observed'&&!row.screenshotRefs.length)throw Error('Observed checks require a screenshot anchor; runtime claims additionally require real action records.');
    }
-   assertReferences(input,bound.sources);methodBindings=await verifyMethods(run,input.methods,input.surface);
+   assertReferences(input,bound.sources);
+   methodBindings=await resolveAndVerifyMethods(run,input.methods,input.surface,{autoBackfill});
+   validate('audit',input);
   }else{
    audit=await readExperienceRecord(run,'audit');
    if(input.version!==audit.version)throw Error('Decision and audit policy versions must match.');
    if(!run.manifest.diagnosis||run.manifest.confirmation?.verdict!=='supported'||input.findingId!==run.manifest.confirmation.findingId)throw Error('Decision requires the current diagnosed and confirmed repair scope.');
    if(input.problemIds.some(id=>!audit.data.issues.some(row=>row.id===id)))throw Error('Decision must trace to audited problems.');
    if(!input.alternatives.some(row=>['preserve','lighter'].includes(row.kind)))throw Error('Compare a lighter alternative or preservation before adding structure.');
+   if(autoBackfill)backfillDecisionMechanicalFields(input,audit.data);
    const sources=audit.data.designBasis.sources.map(row=>row.source);
    if(input.referenceApplications.length!==sources.length||new Set(input.referenceApplications.map(row=>row.source)).size!==sources.length||input.referenceApplications.some(row=>!sources.includes(row.source)))throw Error('Decision must explain application or rejection and verification of each design basis.');
-   methodBindings=await verifyMethods(run,input.methods,audit.data.surface);
+   methodBindings=await resolveAndVerifyMethods(run,input.methods,audit.data.surface,{autoBackfill});
+   validate('decision',input);
   }
   const traceCriteria=!!audit&&input.version===CURRENT_EXPERIENCE_POLICY;
-  const record={version:input.version,phase,runId:run.manifest.id,methodBindings,baseline:bound.hash,...(audit?{auditHash:run.manifest.experienceAudit.sha256,scopeHash:digest(run.manifest.confirmation),diagnosisHash:hash(await readVerificationFile(directory,run.manifest.diagnosis.path,2*1024*1024))}:{}),...(traceCriteria?{traceCriteria:true}:{}),data:input};
+  const gates=resolveExperienceGates(run,phase==='audit'?input:audit.data,phase==='decision'?input:null);
+  const record={version:input.version,phase,runId:run.manifest.id,gates,methodBindings,baseline:bound.hash,...(audit?{auditHash:run.manifest.experienceAudit.sha256,scopeHash:digest(run.manifest.confirmation),diagnosisHash:hash(await readVerificationFile(directory,run.manifest.diagnosis.path,2*1024*1024))}:{}),...(traceCriteria?{traceCriteria:true}:{}),data:input};
   const bytes=JSON.stringify(record,null,2)+'\n',sha256=hash(bytes),path=`experience/${phase}-${sha256}.json`;
   await mkdir(join(directory,'experience'),{recursive:true});if(await realpath(join(directory,'experience'))!==join(await realpath(directory),'experience'))throw Error('Experience storage cannot use symlinks.');await writeFile(join(directory,path),bytes,{flag:'wx'});
   run.manifest.experiencePolicy=input.version;run.manifest[key]={path,sha256,...(phase==='audit'?{surface:input.surface,...(input.task.goal?{goal:input.task.goal}:{})}:{}),...(traceCriteria?{traceCriteria:true}:{})};

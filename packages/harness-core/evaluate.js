@@ -24,7 +24,9 @@ export function evaluateFirstRender(after) {
       checks: {
         pageResponded: view.status !== null && view.status < 400,
         hasHeading: view.dom.h1.length > 0,
-        noHorizontalOverflow: !view.dom.horizontalOverflow
+        noHorizontalOverflow: !view.dom.horizontalOverflow,
+        noBrokenImages: !(view.dom.images?.broken?.length > 0),
+        noUncaughtPageErrors: !(view.runtimeTelemetry?.pageErrors?.length > 0)
       }
     };
   }
@@ -42,6 +44,7 @@ export function evaluateCaptures(before, after) {
   const afterByKey = entriesByKey(after);
   if (entries.length === 0) throw new Error('The baseline capture has no states.');
   const views = {};
+  const l1Regressions = [];
   for (const oldView of entries) {
     const key = captureKey(oldView.stateId, oldView.configurationId);
     const name = oldView.legacy ? oldView.configurationId : key;
@@ -64,7 +67,9 @@ export function evaluateCaptures(before, after) {
           stateReached: true,
           pageResponded: newView.status !== null && newView.status < 400,
           hasHeading: newView.dom.h1.length > 0,
-          noHorizontalOverflow: !newView.dom.horizontalOverflow
+          noHorizontalOverflow: !newView.dom.horizontalOverflow,
+          noBrokenImages: !(newView.dom.images?.broken?.length > 0),
+          noUncaughtPageErrors: !(newView.runtimeTelemetry?.pageErrors?.length > 0)
         } : { baselineStateReached: false, stateReached: false }
       };
       continue;
@@ -75,11 +80,27 @@ export function evaluateCaptures(before, after) {
       continue;
     }
     if (oldView.width !== newView.width || oldView.height !== newView.height) throw new Error(`Configuration ${oldView.configurationId} changed size for state ${oldView.stateId}.`);
+    if ((oldView.fontScale ?? 1) !== (newView.fontScale ?? 1) || (oldView.zoom ?? 1) !== (newView.zoom ?? 1) || (oldView.configuredColorScheme ?? null) !== (newView.configuredColorScheme ?? null)) {
+      throw new Error(`Configuration ${oldView.configurationId} changed scale or colorScheme for state ${oldView.stateId}.`);
+    }
+    const oldBroken = new Set(oldView.dom.images?.broken || []);
+    const newBroken = (newView.dom.images?.broken || []).filter(src => !oldBroken.has(src));
+    if (newBroken.length > 0) {
+      l1Regressions.push({ view: name, kind: 'new-broken-image', detail: newBroken.join(', ') });
+    }
+    const oldPageErrors = new Set(oldView.runtimeTelemetry?.pageErrors || []);
+    const newPageErrors = (newView.runtimeTelemetry?.pageErrors || []).filter(msg => !oldPageErrors.has(msg));
+    if (newPageErrors.length > 0) {
+      l1Regressions.push({ view: name, kind: 'new-page-error', detail: newPageErrors.join('; ') });
+    }
     views[name] = {
       stateId: oldView.stateId,
       configurationId: oldView.configurationId,
       reachable: true,
       viewport: { width: oldView.width, height: oldView.height },
+      ...(oldView.fontScale !== undefined ? { fontScale: oldView.fontScale } : {}),
+      ...(oldView.zoom !== undefined ? { zoom: oldView.zoom } : {}),
+      ...(oldView.configuredColorScheme ? { configuredColorScheme: oldView.configuredColorScheme } : {}),
       beforeScreenshot: oldView.screenshot,
       afterScreenshot: newView.screenshot,
       beforeStatus: oldView.status,
@@ -94,7 +115,9 @@ export function evaluateCaptures(before, after) {
         stateReached: true,
         pageResponded: newView.status !== null && newView.status < 400,
         hasHeading: newView.dom.h1.length > 0,
-        noHorizontalOverflow: !newView.dom.horizontalOverflow
+        noHorizontalOverflow: !newView.dom.horizontalOverflow,
+        noBrokenImages: !(newView.dom.images?.broken?.length > 0),
+        noUncaughtPageErrors: !(newView.runtimeTelemetry?.pageErrors?.length > 0)
       }
     };
   }
@@ -103,6 +126,7 @@ export function evaluateCaptures(before, after) {
     kind: 'comparison',
     at: new Date().toISOString(),
     views,
+    ...(l1Regressions.length ? { l1ShortCircuit: { blocked: true, regressions: l1Regressions } } : {}),
     conclusion: 'Structural checks only. A human must compare screenshots and the user task before claiming UX improvement.'
   };
 }

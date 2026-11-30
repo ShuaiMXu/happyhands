@@ -65,7 +65,7 @@ export function nextCliCommand(state, manifest, directory, {pendingSelf = false,
     case 'needs-first-render-plan':
       return {actor: 'agent', steps: [step(['plan', ...run(directory)])]};
     case 'needs-execution':
-      if (pendingSelf) return {actor: 'agent', before: `Finish editing ${manifest.execution?.worktree || 'the run worktree'} as the brief in execution-prompt.txt describes.`, steps: [step(['execute-finish', ...run(directory)])]};
+      if (pendingSelf) return {actor: 'agent', before: `Finish editing ${manifest.execution?.worktree || 'the run worktree'} as the brief in execution-prompt.txt describes. Optionally run zero-token L1 self-checks (check --run ${directory} --url PREVIEW_URL --fast true) before locking execution.`, steps: [step(['execute-finish', ...run(directory)])]};
       return {actor: 'agent', steps: [step(['execute', ...run(directory), '--repo', repo, '--agent', 'AGENT'], {AGENT: 'self to make the edit yourself in the prepared worktree, or a CLI adapter the user chose; `agents` lists them'})]};
     case 'needs-after-capture':
       return {actor: 'agent', before: `Start the preview of ${worktree} with the project's own dev command and wait until it serves.`, steps: [

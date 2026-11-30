@@ -183,7 +183,39 @@ export function openOperations(run, selection = {}) {
       }catch(error){memoryList.textContent=error.message;}
     }
     memorySection.append(button('提出经验候选',async()=>{await workbenchApi('memory',{runId:run.manifest.id,action:'propose',principle:principle.value,context:context.value,exceptions:exceptions.value.split(/\r?\n/).map(value=>value.trim()).filter(Boolean),reason:memoryReason.value});await refreshMemory();}));
+    if(run.manifest.judgment&&!run.manifest.judgmentWithdrawal){
+      memorySection.append(button('从本轮判断提炼候选',async()=>{await workbenchApi('memory',{runId:run.manifest.id,action:'distill'});status.textContent=t('已从本轮人工判断生成待审经验候选，请核对后再决定是否批准。');await refreshMemory();}));
+    }
     memorySection.addEventListener('toggle',()=>{if(memorySection.open)refreshMemory();});
+
+    const budgetSection=createControl('details'),budgetTitle=createControl('summary');budgetTitle.textContent=t('模型预算与用量');budgetSection.append(budgetTitle);content.append(budgetSection);
+    const budgetSummary=createControl('p');budgetSummary.style.fontVariantNumeric='tabular-nums';budgetSection.append(budgetSummary);
+    const maxCallsInput=field('最大调用次数'),maxInputTokensInput=field('最大输入 Token'),maxOutputTokensInput=field('最大输出 Token'),budgetReasonInput=field('预算调整说明',true);
+    for(const numField of [maxCallsInput,maxInputTokensInput,maxOutputTokensInput]){numField.type='number';numField.min='0';numField.placeholder=t('留空表示不设上限');}
+    budgetSection.append(maxCallsInput.parentElement,maxInputTokensInput.parentElement,maxOutputTokensInput.parentElement,budgetReasonInput.parentElement);
+    async function refreshBudget(){
+      try{
+        const report=await workbenchApi('review-costs?run='+encodeURIComponent(run.manifest.id));
+        const tot=report.totals||{calls:0,inputTokens:0,cachedInputTokens:0,uncachedInputTokens:0,outputTokens:0};
+        const stageParts=Object.entries(report.byStage||{}).map(([stage,row])=>`${stage}: ${row.calls} ${t('次')} (${row.inputTokens} in / ${row.outputTokens} out)`);
+        budgetSummary.textContent=`${t('累计调用')} ${tot.calls} ${t('次')} / ${t('输入')} ${tot.inputTokens} (${t('未缓存')} ${tot.uncachedInputTokens}) / ${t('输出')} ${tot.outputTokens}`+(stageParts.length?` — ${stageParts.join(', ')}`:'');
+        if(report.policy){
+          maxCallsInput.value=report.policy.maxCalls??'';
+          maxInputTokensInput.value=report.policy.maxInputTokens??'';
+          maxOutputTokensInput.value=report.policy.maxOutputTokens??'';
+        }
+      }catch(error){budgetSummary.textContent=error.message;}
+    }
+    budgetSection.append(button('保存预算上限',async()=>{
+      const policy={};
+      if(maxCallsInput.value.trim()!=='')policy.maxCalls=Number(maxCallsInput.value);
+      if(maxInputTokensInput.value.trim()!=='')policy.maxInputTokens=Number(maxInputTokensInput.value);
+      if(maxOutputTokensInput.value.trim()!=='')policy.maxOutputTokens=Number(maxOutputTokensInput.value);
+      await workbenchApi('review-budget',{runId:run.manifest.id,policy,reason:budgetReasonInput.value.trim()||t('工作台手动设置预算上限')});
+      status.textContent=t('预算上限已更新。');
+      await refreshBudget();
+    }));
+    budgetSection.addEventListener('toggle',()=>{if(budgetSection.open)refreshBudget();});
   }
   async function refresh(){
     if(closed||refreshing)return;refreshing=true;

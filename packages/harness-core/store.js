@@ -13,9 +13,12 @@ import {readVerificationEvidence,verificationHash} from './verification.js';
 import { captureEntries } from './capture-state.js';
 import { assertVisualReview } from './visual-review.js';
 import {assertCriterionFiles} from './criterion-source-evidence.js';
+import { AsyncLocalStorage } from 'node:async_hooks';
+import { execFile } from 'node:child_process';
 import { randomUUID, createHash } from 'node:crypto';
 import { lstat, mkdir, readdir, readFile, rename, rm, rmdir, unlink, writeFile, realpath } from 'node:fs/promises';
-import { join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
+import { promisify } from 'node:util';
 import { assertExperienceSpec, bootstrapBrief, codexBrief, recordJudgment, approvedFoundationFrom, foundationApprovalReference, assertFoundationApproval } from '../experience-core/index.js';
 import { DEFAULT_LIMITS, executionBlock, visualReviewFor } from './workflow.js';
 import { componentReusePlan, componentReuseBrief } from '../experience-core/component-reuse.js';
@@ -30,19 +33,158 @@ const SPEC = 'experience.json';
 // (codex-brief.md) is only read through manifest.plan.path, so existing runs stay
 // readable; new runs never write it.
 const EXECUTION_BRIEF = 'execution-brief.md';
+const DEFAULT_LOCK_LEASE_MS = 5 * 60 * 1000;
+const activeRunLocks = new AsyncLocalStorage();
+const execFileAsync = promisify(execFile);
+const pidStartCache = new Map();
+let cachedSelfStart = undefined;
+
+const SELF_PROCESS_START_MS = Math.round(Date.now() - process.uptime() * 1000);
+
+export async function processStartSignature(pid) {
+  if (!Number.isInteger(pid) || pid <= 0) return null;
+  if (pid === process.pid) {
+    if (cachedSelfStart !== undefined) return cachedSelfStart;
+    if (process.platform === 'linux') {
+      try {
+        const stat = await readFile(`/proc/${pid}/stat`, 'utf8');
+        const endComm = stat.lastIndexOf(')');
+        if (endComm > 0) {
+          const fields = stat.slice(endComm + 2).trim().split(/\s+/);
+          if (fields[19]) { cachedSelfStart = `linux:${fields[19]}`; return cachedSelfStart; }
+        }
+      } catch { /* fall back to epoch start */ }
+    }
+    cachedSelfStart = `epoch:${SELF_PROCESS_START_MS}`;
+    return cachedSelfStart;
+  }
+  const now = Date.now();
+  const cached = pidStartCache.get(pid);
+  if (cached && cached.expiresAt > now) return cached.value;
+  let value = null;
+  try {
+    if (process.platform === 'linux') {
+      const stat = await readFile(`/proc/${pid}/stat`, 'utf8');
+      const endComm = stat.lastIndexOf(')');
+      if (endComm > 0) {
+        const fields = stat.slice(endComm + 2).trim().split(/\s+/);
+        if (fields[19]) value = `linux:${fields[19]}`;
+      }
+    } else if (process.platform === 'darwin') {
+      const { stdout } = await execFileAsync('ps', ['-o', 'etime=', '-p', String(pid)], { timeout: 1500, windowsHide: true });
+      const elapsedSec = parsePsElapsedSeconds(stdout.trim());
+      if (elapsedSec !== null) value = `epoch:${Date.now() - elapsedSec * 1000}`;
+    } else if (process.platform === 'win32') {
+      const { stdout } = await execFileAsync('powershell.exe', [
+        '-NoProfile', '-NonInteractive', '-Command',
+        `[DateTimeOffset](Get-Process -Id ${pid} -ErrorAction Stop).StartTime.ToUniversalTime() | ForEach-Object { $_.ToUnixTimeMilliseconds() }`
+      ], { timeout: 2500, windowsHide: true });
+      const trimmed = stdout.trim();
+      if (/^\d+$/.test(trimmed)) value = `epoch:${trimmed}`;
+    }
+  } catch {
+    value = null;
+  }
+  pidStartCache.set(pid, { value, expiresAt: now + 2000 });
+  return value;
+}
+
+function parsePsElapsedSeconds(text) {
+  // [[dd-]hh:]mm:ss
+  const match = /^(?:(\d+)-)?(?:(\d+):)?(\d+):(\d+)$/.exec(text);
+  if (!match) return null;
+  const days = Number(match[1] || 0);
+  const hours = Number(match[2] || 0);
+  const minutes = Number(match[3] || 0);
+  const seconds = Number(match[4] || 0);
+  return (((days * 24 + hours) * 60) + minutes) * 60 + seconds;
+}
+
+function isRecycledPid(meta, observedSignature) {
+  if (!meta?.processStartTime || !observedSignature) return false;
+  if (meta.processStartTime.startsWith('linux:') && observedSignature.startsWith('linux:')) {
+    return meta.processStartTime !== observedSignature;
+  }
+  const recordedEpoch = meta.processStartTime.startsWith('epoch:') ? Number(meta.processStartTime.slice(6)) : meta.processStartMs;
+  const observedEpoch = observedSignature.startsWith('epoch:') ? Number(observedSignature.slice(6)) : NaN;
+  if (Number.isFinite(recordedEpoch) && Number.isFinite(observedEpoch)) {
+    // A process that started >2s after the lock was already acquired cannot be the original holder.
+    if (Number.isFinite(meta.acquiredAt) && observedEpoch > meta.acquiredAt + 2000) return true;
+    return Math.abs(observedEpoch - recordedEpoch) > 5000;
+  }
+  return meta.processStartTime !== observedSignature;
+}
+
+function parseLockMetadata(raw) {
+  if (!raw || !raw.trim()) return null;
+  try {
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' && parsed.version === 1 ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+export function currentLockContext(directory = null) {
+  const store = activeRunLocks.getStore() || null;
+  if (!store || (directory && store.directory !== resolve(directory))) return null;
+  return store;
+}
+
+async function assertLockFenceBeforeManifestCommit(manifestPath, lockContext) {
+  const markerPath = join(lockContext.lockPath, lockContext.marker);
+  const rawMarker = await readFile(markerPath, 'utf8').catch(error => {
+    if (['ENOENT', 'ENOTDIR'].includes(error.code)) return null;
+    throw error;
+  });
+  if (rawMarker === null) {
+    throw new Error('Run lock ownership lost before manifest commit; stale write aborted.');
+  }
+  const meta = parseLockMetadata(rawMarker);
+  if (meta && (meta.ownerNonce !== lockContext.ownerNonce || meta.fencingToken !== lockContext.fencingToken)) {
+    throw new Error('Run lock owner changed before manifest commit; stale write aborted.');
+  }
+  const currentRaw = await readFile(manifestPath, 'utf8').catch(error => {
+    if (error.code === 'ENOENT') return null;
+    throw error;
+  });
+  if (currentRaw !== null) {
+    const currentManifest = JSON.parse(currentRaw);
+    const diskFence = Number.isSafeInteger(currentManifest?.lockFence) ? currentManifest.lockFence : 0;
+    // Multiple writes inside the same lock acquisition share the same fencingToken,
+    // so equal is valid for the active holder, while any strictly higher fence on disk
+    // proves a newer lock generation already committed.
+    if (diskFence > lockContext.fencingToken || (!lockContext.committedInTurn && diskFence >= lockContext.fencingToken)) {
+      throw new Error(`Stale run lock fencing token ${lockContext.fencingToken} (current ledger fence is ${diskFence}); write aborted.`);
+    }
+  }
+}
 
 export async function writeJson(path, value) {
+  const resolvedPath = resolve(path);
+  const isManifest = basename(resolvedPath) === MANIFEST;
+  const lockContext = isManifest ? currentLockContext(dirname(resolvedPath)) : null;
+  if (lockContext && value && typeof value === 'object' && !Array.isArray(value)) {
+    value.lockFence = lockContext.fencingToken;
+  }
   // Unique per write, not per process: two concurrent writers inside one
   // process (library callers, tests) would otherwise share a temp name and
   // consume each other's file at the rename.
   const temporary = `${path}.${process.pid}.${randomUUID().slice(0, 6)}.tmp`;
   await writeFile(temporary, JSON.stringify(value, null, 2) + '\n', 'utf8');
-  for (let attempt = 0; ; attempt++) {
-    try { await rename(temporary, path); break; }
-    catch (error) {
-      if (!['EPERM', 'EACCES', 'EBUSY'].includes(error.code) || attempt >= 10) throw error;
-      await new Promise(resolve => setTimeout(resolve, 20 * (attempt + 1)));
+  try {
+    if (lockContext) await assertLockFenceBeforeManifestCommit(resolvedPath, lockContext);
+    for (let attempt = 0; ; attempt++) {
+      try { await rename(temporary, path); break; }
+      catch (error) {
+        if (!['EPERM', 'EACCES', 'EBUSY'].includes(error.code) || attempt >= 10) throw error;
+        await new Promise(resolve => setTimeout(resolve, 20 * (attempt + 1)));
+      }
     }
+    if (lockContext) lockContext.committedInTurn = true;
+  } catch (error) {
+    await unlink(temporary).catch(() => {});
+    throw error;
   }
 }
 
@@ -127,7 +269,7 @@ async function removeLockMarker(lockPath, marker) {
   return true;
 }
 
-async function lockOwner(lockPath) {
+async function lockOwner(lockPath, { inspectStartTime = processStartSignature, pidCheckAfterMs = 1500 } = {}) {
   const stat = await lstat(lockPath).catch(error => {
     if (LOCK_BUSY.includes(error.code)) return 'unknown';
     if (error.code !== 'ENOENT') throw error;
@@ -148,7 +290,22 @@ async function lockOwner(lockPath) {
     if (!owners.length) return 'unknown';
     const match = owners[0].match(LOCK_OWNER) || owners[0].match(LOCK_REAPER);
     const pid = match ? Number(match[1]) : null;
-    if (pid > 0 && processAlive(pid)) return pid;
+    if (pid > 0 && processAlive(pid)) {
+      const rawMeta = await readFile(join(lockPath, owners[0]), 'utf8').catch(error => {
+        if (['ENOENT', 'ENOTDIR', ...LOCK_BUSY].includes(error.code)) return null;
+        throw error;
+      });
+      if (rawMeta === null) return 'unknown';
+      const meta = parseLockMetadata(rawMeta);
+      const now = Date.now();
+      const leaseExpired = Boolean(meta && Number.isFinite(meta.leaseExpiresAt) && now > meta.leaseExpiresAt);
+      let pidRecycled = false;
+      if (!leaseExpired && meta?.processStartTime && (inspectStartTime !== processStartSignature || !Number.isFinite(meta.acquiredAt) || now - meta.acquiredAt >= pidCheckAfterMs)) {
+        const observed = await inspectStartTime(pid);
+        pidRecycled = isRecycledPid(meta, observed);
+      }
+      if (!leaseExpired && !pidRecycled) return pid;
+    }
     if (!await removeLockMarker(lockPath, owners[0])) return 'unknown';
     return null;
   }
@@ -177,32 +334,82 @@ async function lockOwner(lockPath) {
   }
 }
 
-export async function withRunLock(directory, operation, { maxAttempts = 100, intervalMs = 50 } = {}) {
-  return withLedgerLock(directory, LOCK_FILE, operation, {maxAttempts, intervalMs});
+export async function withRunLock(directory, operation, { maxAttempts = 100, intervalMs = 50, leaseMs = DEFAULT_LOCK_LEASE_MS, inspectStartTime, pidCheckAfterMs } = {}) {
+  return withLedgerLock(directory, LOCK_FILE, operation, { maxAttempts, intervalMs, leaseMs, inspectStartTime, pidCheckAfterMs });
 }
 
-async function withLedgerLock(directory, name, operation, {maxAttempts, intervalMs}) {
-  const lockPath = join(directory, name);
-  const marker = `${process.pid}-${randomUUID()}`;
+async function nextFencingToken(directory) {
+  const raw = await readFile(join(directory, MANIFEST), 'utf8').catch(error => {
+    if (error.code === 'ENOENT') return null;
+    throw error;
+  });
+  if (raw === null) return 1;
+  const parsed = JSON.parse(raw);
+  const current = Number.isSafeInteger(parsed?.lockFence) && parsed.lockFence >= 0 ? parsed.lockFence : 0;
+  return current + 1;
+}
+
+async function withLedgerLock(directory, name, operation, { maxAttempts, intervalMs, leaseMs = DEFAULT_LOCK_LEASE_MS, inspectStartTime, pidCheckAfterMs }) {
+  const resolvedDirectory = resolve(directory);
+  const lockPath = join(resolvedDirectory, name);
+  const ownerNonce = randomUUID();
+  const marker = `${process.pid}-${ownerNonce}`;
   let acquired = false;
+  let lockContext = null;
+  let heartbeat = null;
   try {
     for (let attempt = 0; ; attempt++) {
       try {
         await mkdir(lockPath);
-        try { await writeFile(join(lockPath, marker), '', { flag: 'wx' }); }
-        catch (error) { await rmdir(lockPath).catch(() => {}); throw error; }
+        try {
+          const acquiredAt = Date.now();
+          const fencingToken = name === LOCK_FILE ? await nextFencingToken(resolvedDirectory) : 1;
+          const processStartTime = await processStartSignature(process.pid);
+          const payload = {
+            version: 1,
+            pid: process.pid,
+            processStartMs: SELF_PROCESS_START_MS,
+            processStartTime,
+            ownerNonce,
+            acquiredAt,
+            leaseExpiresAt: acquiredAt + leaseMs,
+            fencingToken
+          };
+          await writeFile(join(lockPath, marker), JSON.stringify(payload) + '\n', { flag: 'wx' });
+          lockContext = { directory: resolvedDirectory, lockPath, marker, ownerNonce, fencingToken, leaseMs, committedInTurn: false };
+        } catch (error) { await rmdir(lockPath).catch(() => {}); throw error; }
         acquired = true;
         break;
       } catch (error) {
         if (!['EEXIST', 'ENOTEMPTY', 'ENOTDIR', ...LOCK_BUSY].includes(error.code)) throw error;
-        const owner = await lockOwner(lockPath);
+        const owner = await lockOwner(lockPath, { inspectStartTime, pidCheckAfterMs });
         if (attempt >= maxAttempts) throw new Error(owner ? `Another harness writer (pid ${owner}) is writing to this run; retry when it finishes.` : 'Could not acquire the run lock; retry the command.');
         if (owner) await new Promise(wait => setTimeout(wait, intervalMs));
       }
     }
-    return await operation();
+    if (Number.isFinite(leaseMs) && leaseMs >= 100) {
+      const renewEvery = Math.max(40, Math.floor(leaseMs / 3));
+      heartbeat = setInterval(async () => {
+        if (!acquired || !lockContext) return;
+        try {
+          const markerFile = join(lockPath, marker);
+          const existing = parseLockMetadata(await readFile(markerFile, 'utf8'));
+          if (!existing || existing.ownerNonce !== ownerNonce) return;
+          existing.leaseExpiresAt = Date.now() + leaseMs;
+          await writeFile(markerFile, JSON.stringify(existing) + '\n', 'utf8');
+        } catch { /* Lock already released or reclaimed. */ }
+      }, renewEvery);
+      heartbeat.unref?.();
+    }
+    return name === LOCK_FILE
+      ? await activeRunLocks.run(lockContext, operation)
+      : await operation();
   } finally {
-    if (acquired) await removeLockMarker(lockPath, marker).catch(() => {});
+    if (heartbeat) clearInterval(heartbeat);
+    if (acquired) {
+      acquired = false;
+      await removeLockMarker(lockPath, marker).catch(() => {});
+    }
   }
 }
 

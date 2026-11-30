@@ -81,11 +81,58 @@ export function deterministicChecks({phase, capture, entries}) {
   let contrastCount = 0;
   let targetCount = 0;
   let overflowCount = 0;
+  let brokenImageCount = 0;
+  let runtimeErrorCount = 0;
   for (const entry of entries) {
     if (entry.reached === false || !entry.dom) continue;
     const ref = captureRef(phase, entry);
     const viewport = Number(entry.width || 0);
     const documentWidth = Number(entry.documentSize?.width || 0);
+    const brokenImages = entry.dom.images?.broken || [];
+    if (brokenImageCount < 3 && brokenImages.length > 0) {
+      brokenImageCount++;
+      const id = `check-broken-image-${brokenImageCount}`;
+      evidence.push({ id: `${id}:measurement`, type: 'deterministic-measurement', source: DETERMINISTIC_CHECKS_VERSION, value: { state: stateKey(entry), brokenImages } });
+      findings.push({
+        id,
+        title: `Broken visible image(s) in ${stateKey(entry)}`,
+        rootKey: `broken image ${stateKey(entry)}`,
+        evidenceRefs: [ref, `${id}:measurement`],
+        sources: [{ type: 'deterministic-check', id: DETERMINISTIC_CHECKS_VERSION }],
+        verificationStatus: 'review-target',
+        impact: 4,
+        confidence: 5,
+        effort: 2,
+        priority: (4 * 5) / 2,
+        proposal: `${stateKey(entry)}: ${brokenImages.length} visible <img> element(s) failed to decode or rendered naturalWidth === 0 (${brokenImages.slice(0, 3).join(', ')}). Fix the asset path or fallback before visual review.`
+      });
+    }
+    const telemetry = entry.runtimeTelemetry;
+    const activeFailedRequests = (telemetry?.failedRequests || []).filter(item => !item.aborted);
+    const runtimeErrors = [
+      ...(telemetry?.pageErrors || []).map(item => `pageerror: ${item}`),
+      ...(telemetry?.consoleErrors || []).map(item => `console.error: ${item}`),
+      ...activeFailedRequests.map(item => `requestfailed (${item.resourceType}): ${item.url} — ${item.errorText}`),
+      ...(telemetry?.httpErrors || []).map(item => `http ${item.status} (${item.resourceType}): ${item.url}`)
+    ];
+    if (runtimeErrorCount < 3 && runtimeErrors.length > 0) {
+      runtimeErrorCount++;
+      const id = `check-runtime-error-${runtimeErrorCount}`;
+      evidence.push({ id: `${id}:measurement`, type: 'deterministic-measurement', source: DETERMINISTIC_CHECKS_VERSION, value: { state: stateKey(entry), runtimeErrors: runtimeErrors.slice(0, 10) } });
+      findings.push({
+        id,
+        title: `Runtime error or failed asset in ${stateKey(entry)}`,
+        rootKey: `runtime error ${stateKey(entry)}`,
+        evidenceRefs: [ref, `${id}:measurement`],
+        sources: [{ type: 'deterministic-check', id: DETERMINISTIC_CHECKS_VERSION }],
+        verificationStatus: 'review-target',
+        impact: 4,
+        confidence: 5,
+        effort: 2,
+        priority: (4 * 5) / 2,
+        proposal: `${stateKey(entry)}: observed ${runtimeErrors.length} runtime/network error(s) (${runtimeErrors[0]}). Resolve uncaught exceptions and broken asset requests, then recapture.`
+      });
+    }
     if (overflowCount < 2 && ((documentWidth && viewport && documentWidth > viewport + 1) || entry.dom.horizontalOverflow === true)) {
       overflowCount++;
       const id = `check-overflow-${overflowCount}`;
