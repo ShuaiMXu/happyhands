@@ -7,6 +7,8 @@ import { join } from 'node:path';
 import { createWorkbench } from '../packages/workbench/service.js';
 import { workflowState } from '../packages/harness-core/workflow.js';
 import { onboardingRecovery } from '../apps/designer/cowart/operations.js';
+import {createRun,saveOnboarding,saveCapture} from '../packages/harness-core/store.js';
+import {loadProjectConfig,publicProjectConfig} from '../packages/harness-core/onboard.js';
 
 const spec = JSON.parse(await readFile(new URL('../examples/happyclaw-site/experience.json', import.meta.url)));
 const commit = 'a'.repeat(40);
@@ -117,7 +119,7 @@ test('a stopped preview cannot be replaced by a reachable unrelated server', asy
   assert.equal(calls.captured, 0);
 });
 
-test('a fresh clean source reaches baseline, foundation inventory and diagnosis', async t => {
+test('a fresh visual review reaches the current audit gate with exact continuing commands', async t => {
   const { service, configPath, calls } = await fixture(t);
   const job = await finish(service, (await service.onboard({ configPath })).id);
   assert.equal(job.status, 'succeeded', job.error);
@@ -126,7 +128,15 @@ test('a fresh clean source reaches baseline, foundation inventory and diagnosis'
   assert.equal(run.manifest.onboarding.repository.commit, commit);
   assert.equal(run.manifest.captures.before.viewports.mobile.status, 200);
   assert.ok(run.manifest.foundationInventory);
-  assert.ok(run.manifest.diagnosis);
+  assert.equal(run.manifest.experiencePolicy,'task-design-review@2');
+  assert.equal(run.manifest.diagnosis,null);
+  const state=await service.state(job.runId);
+  assert.equal(state.workflow.stage,'needs-experience-audit');
+  assert.deepEqual(state.cli.steps[0].argv.slice(0,7),['experience','--run',run.directory,'--phase','context','--step','inspect']);
+  assert.equal(job.result.awaiting,'experience-audit');
+  assert.deepEqual(job.result.cli,state.cli);
+  assert.equal(state.cli.command[0],process.execPath);assert.match(state.cli.command[1],/scripts[/\\]harness\.mjs$/);
+  await assert.rejects(service.advance({runId:job.runId,expectedStage:'needs-experience-audit'}),/commands in this review state/);
   assert.equal(calls.stopped, 1);
 });
 
@@ -158,7 +168,7 @@ test('starting a new review recovers after the occupied port is released', async
   assert.equal(recovered.status, 'succeeded', recovered.error);
   assert.notEqual(recovered.runId, failed.runId);
   assert.equal((await service.localRun(failed.runId)).manifest.onboarding.status, 'failed');
-  assert.ok((await service.localRun(recovered.runId)).manifest.diagnosis);
+  assert.equal(workflowState((await service.localRun(recovered.runId)).manifest).stage,'needs-experience-audit');
 });
 
 test('interrupted legacy onboarding offers reconnection without a broken report link', () => {
@@ -187,16 +197,25 @@ test('design-system refresh captures committed source into a new run and preserv
  assert.deepEqual(await readFile(join(old.directory,'run.json')),bytes);
 });
 
-test('source drift during model diagnosis fails the onboarding rather than publishing rule-only success',async t=>{
+async function legacyReview({root,repo,configPath,service}) {
+ const run=await createRun({spec:structuredClone(spec),url:'http://127.0.0.1:4321/',outputRoot:join(root,'.harness','runs'),id:'legacy-review'});
+ await saveOnboarding(run.directory,{status:'ready',repository:{root:repo,commit,dirty:false},config:publicProjectConfig(await loadProjectConfig(configPath))});
+ await mkdir(join(run.directory,'before'));await writeFile(join(run.directory,'before/mobile.png'),Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aZ1sAAAAASUVORK5CYII=','base64'));
+ await saveCapture(run.directory,'before',{viewports:{mobile:{width:1,height:1,screenshot:'before/mobile.png'}}});
+ return service.localRun(run.manifest.id);
+}
+
+test('source drift during legacy model diagnosis fails rather than publishing rule-only success',async t=>{
  let revision=commit;
- const {service,configPath,repo}=await fixture(t,{
-  inspectRepository:async()=>({root:repo,commit:revision,dirty:false}),
+ const f=await fixture(t,{
+  inspectRepository:async()=>({root:f.repo,commit:revision,dirty:false}),
   captureBrowser:async({directory})=>{await mkdir(join(directory,'before'));await writeFile(join(directory,'before/mobile.png'),Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aZ1sAAAAASUVORK5CYII=','base64'));return {viewports:{mobile:{width:1,height:1,screenshot:'before/mobile.png'}}};},
   generate:async()=>{revision='b'.repeat(40);throw Error('Model unavailable after source edit');}
  });
- const job=await finish(service,(await service.onboard({configPath})).id);
+ await mkdir(join(f.root,'.harness','runs'),{recursive:true});const legacy=await legacyReview(f);
+ const job=await finish(f.service,(await f.service.action({runId:legacy.manifest.id,action:'diagnose'})).id);
  assert.equal(job.status,'failed');assert.match(job.error,/Repository changed during baseline diagnosis/);
- const run=await service.localRun(job.runId);assert.equal(run.manifest.onboarding.status,'failed');
+ const run=await f.service.localRun(job.runId);assert.equal(run.manifest.experiencePolicy,undefined);
  await assert.rejects(readFile(join(run.directory,'diagnosis.json')),{code:'ENOENT'});
 });
-test('unconfirmed diagnostics can be retried through the existing action API',async t=>{const {service,configPath}=await fixture(t);const first=await finish(service,(await service.onboard({configPath})).id);assert.equal(first.status,'succeeded');const retry=await finish(service,(await service.action({runId:first.runId,action:'diagnose'})).id);assert.equal(retry.status,'succeeded',retry.error);const run=await service.localRun(first.runId);assert.equal(run.manifest.confirmation,null);assert.equal(run.manifest.plan,null);});
+test('legacy unconfirmed diagnostics can be retried through the existing action API',async t=>{const f=await fixture(t);await mkdir(join(f.root,'.harness','runs'),{recursive:true});const legacy=await legacyReview(f);const first=await finish(f.service,(await f.service.action({runId:legacy.manifest.id,action:'diagnose'})).id);assert.equal(first.status,'succeeded',first.error);const retry=await finish(f.service,(await f.service.action({runId:legacy.manifest.id,action:'diagnose'})).id);assert.equal(retry.status,'succeeded',retry.error);const run=await f.service.localRun(legacy.manifest.id);assert.equal(run.manifest.confirmation,null);assert.equal(run.manifest.plan,null);assert.equal(run.manifest.experiencePolicy,undefined);});

@@ -17,7 +17,7 @@ import { randomUUID, createHash } from 'node:crypto';
 import { lstat, mkdir, readdir, readFile, rename, rm, rmdir, unlink, writeFile, realpath } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { assertExperienceSpec, bootstrapBrief, codexBrief, recordJudgment, approvedFoundationFrom, foundationApprovalReference, assertFoundationApproval } from '../experience-core/index.js';
-import { DEFAULT_LIMITS, executionBlock, visualReviewFor } from './workflow.js';
+import { DEFAULT_LIMITS, executionBlock, visualReviewFor, workflowState } from './workflow.js';
 import { componentReusePlan, componentReuseBrief } from '../experience-core/component-reuse.js';
 import {evidenceHash,designSystemContext,designSystemBrief} from '../skill-core/design-system.js';
 import {readIncrementalCapturePlan} from './incremental-capture.js';
@@ -295,15 +295,74 @@ export async function saveDiagnosis(directory, diagnosis) {
     await writeJson(join(run.directory, 'diagnosis.json'), report);
     run.manifest.diagnosis = {
       path: 'diagnosis.json',
+      hash: createHash('sha256').update(JSON.stringify(report, null, 2) + '\n').digest('hex'),
       schemaVersion: diagnosis.schemaVersion,
       evaluatorVersion: diagnosis.evaluatorVersion,
       findingCount: diagnosis.findings.length,
       scoreStatus: diagnosis.experienceScore.status,
       generatedAt: diagnosis.generatedAt
     };
+    delete run.manifest.diagnosisReport;
+    delete run.manifest.diagnosisState;
     if(memory)run.manifest.diagnosis.projectMemory=memory.reference;
     await writeJson(join(run.directory, MANIFEST), run.manifest);
     return run.manifest;
+  });
+}
+
+// This is a read-time projection, never a completion claim supplied by a caller.
+// Counts in run.json are informational: only the current bound diagnosis can
+// establish that the captured scope has no reportable repair candidates.
+async function diagnosisState(run) {
+  const reference = run.manifest.diagnosis;
+  if (!reference) return null;
+  try {
+    const bytes = await readFile(runFilePath(run.directory, reference.path));
+    const diagnosis = JSON.parse(bytes);
+    const hash = createHash('sha256').update(bytes).digest('hex');
+    const findings = diagnosis.findings;
+    if (!Array.isArray(findings)) throw Error('Diagnosis findings are missing.');
+    const count = findings.filter(isReportableFinding).length;
+    const model = diagnosis.modelDiagnosis;
+    if (reference.hash && reference.hash !== hash) throw Error('Saved diagnosis changed.');
+    // Older, authored and deterministic candidates retain their repair path.
+    // An empty unbound diagnosis is not proof of a completed baseline review.
+    if (!model && count) return {status:'legacy-candidates', reportableFindingCount:count, hash};
+    if (!model || model.status !== 'complete') {
+      return {status:'needs-evidence', reportableFindingCount:count, hash,
+        reason:'Baseline diagnosis is incomplete or lacks a verified model record.',
+        summary:model?.summary || '', limitations:model?.limitations || []};
+    }
+    // Repair admission already verifies candidate provenance. Avoid rereading
+    // every original during routine loads of a positive or confirmed review.
+    if (count) return {status:'candidates', reportableFindingCount:count, hash, summary:model.summary, limitations:model.limitations};
+    if (run.spec.findings.some(item => item.id !== 'AUTOMATIC_REPAIR' && !findings.some(finding => finding.id === item.id))) throw Error('Authored findings changed after diagnosis.');
+    const verified = await verifyBaselineDiagnosis(run, diagnosis);
+    if (!verified || verified.foundationChanged) throw Error(verified?.foundationChanged ? 'Design Foundation changed; diagnose the current baseline again.' : 'Baseline diagnosis lacks a verified model record.');
+    const result = verified.record.result;
+    let reportDelivered = false;
+    const delivery = run.manifest.diagnosisReport;
+    if (!count && delivery?.diagnosisHash === hash && delivery.path === 'report.html') {
+      try { reportDelivered = createHash('sha256').update(await readFile(runFilePath(run.directory, delivery.path))).digest('hex') === delivery.sha256; }
+      catch (error) { if (error.code !== 'ENOENT') throw error; }
+    }
+    return {status:'complete', reportableFindingCount:count, hash, summary:result.summary, limitations:result.limitations, reportDelivered};
+  } catch (error) {
+    return {status:'needs-evidence', reason:`Saved baseline diagnosis needs evidence: ${error.message}`};
+  }
+}
+
+export async function saveDiagnosisReport(directory, {html, diagnosisHash}) {
+  return withRunLock(directory, async () => {
+    const run = await loadRun(directory);
+    const state = workflowState(run.manifest);
+    if (!(state.stage === 'needs-diagnosis-report' || state.stage === 'complete' && state.completionKind === 'diagnosis') || run.manifest.diagnosisState?.hash !== diagnosisHash) {
+      throw Error('Diagnosis changed before report delivery. Reload the current diagnosis.');
+    }
+    await writeFile(join(run.directory, 'report.html'), html, 'utf8');
+    run.manifest.diagnosisReport = {path:'report.html', sha256:createHash('sha256').update(html).digest('hex'), diagnosisHash, generatedAt:new Date().toISOString()};
+    delete run.manifest.diagnosisState;
+    await writeJson(join(run.directory, MANIFEST), run.manifest);
   });
 }
 
@@ -334,6 +393,7 @@ export async function loadRun(directory) {
     const {continuationBrief}=await import('./continue-review.js');
     await continuationBrief(run);
   }
+  manifest.diagnosisState = manifest.confirmation ? null : await diagnosisState(run);
   return run;
 }
 

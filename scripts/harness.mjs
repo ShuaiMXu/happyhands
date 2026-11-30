@@ -337,7 +337,8 @@ finding, and evaluate reports deterministic render checks without claiming an im
     const mode = options.mode || (options.url ? 'review' : 'bootstrap');
     if (mode === 'review' && !options.url) throw new Error('Missing --url; a review run needs a baseline to capture.');
     await mkdir(outputRoot, { recursive: true });
-    const run = await createRun({ spec, url: options.url || null, outputRoot, mode });
+    const run = await createRun({ spec, url: options.url || null, outputRoot, mode,
+      experiencePolicy: mode === 'review' ? CURRENT_EXPERIENCE_POLICY : null });
     process.stdout.write(`${run.directory}\n`);
     return;
   }
@@ -394,7 +395,8 @@ finding, and evaluate reports deterministic render checks without claiming an im
         process.stderr.write(`Bootstrap run: ${entry.reason}\nThere is no baseline to review. Plan the first render with: pnpm harness plan --run ${run.directory}\n`);
         return;
       }
-      const run = await createRun({ spec, url: config.url, outputRoot, mode: 'review', entry });
+      const run = await createRun({ spec, url: config.url, outputRoot, mode: 'review', entry,
+        experiencePolicy: CURRENT_EXPERIENCE_POLICY, evidencePolicy: config.evidencePolicy });
       const base = {
         status: 'capturing', mode: 'review', startedAt, config: publicProjectConfig(config), repository, preview,
         viewports: DEFAULT_VIEWPORTS

@@ -5,6 +5,7 @@ import { autoLayout, loadLayout, saveLayout } from '../apps/designer/canvas/layo
 import { stageCommand } from '../apps/designer/canvas/index.js';
 import { parsePatch } from '../apps/designer/canvas/codediff.js';
 import { formatRegionComments } from '../apps/designer/cowart/region-comment-format.js';
+import {agentCommands} from '../apps/designer/review-action.js';
 const entry=(state='checkout',config='desktop')=>({stateId:state,configurationId:config,width:1280,height:800,screenshot:`before/${state}--${config}.png`});
 test('canvas pairs legacy captures and reads legacy evaluation keys without guessing missing evaluations',()=>{
  const manifest={captures:{before:{viewports:{desktop:{width:1280,height:800,screenshot:'before/desktop.png'}}},after:{viewports:{desktop:{width:1280,height:800,screenshot:'after/desktop.png'}}}}};
@@ -34,6 +35,19 @@ test('bootstrap commands require foundation approval and never ask to confirm an
  const manifest={id:'fixture',mode:'bootstrap',baseline:{status:'absent'},captures:{}};
  assert.match(stageCommand({manifest}).command,/foundation-approve/);
  manifest.foundationApproval={version:'1.0.0'};assert.match(stageCommand({manifest}).command,/plan --run/);assert.doesNotMatch(stageCommand({manifest}).command,/--finding/);
+});
+test('audit and decision stages offer the current run command instead of starting a new review',()=>{
+ const manifest={id:'fixture',mode:'review',experiencePolicy:'task-design-review@2',captures:{before:{viewports:{desktop:{screenshot:'before/desktop.png'}}}}};
+ assert.match(stageCommand({manifest}).command,/experience --run .harness\/runs\/fixture --phase context --step inspect/);
+ manifest.experienceAudit={};manifest.diagnosis={};manifest.confirmation={verdict:'supported'};
+ assert.match(stageCommand({manifest}).command,/experience --run .harness\/runs\/fixture --phase context$/);
+});
+test('agent handoff preserves actual run paths and exposes terminal report alternatives',()=>{
+ const argv=['experience','--run','/tmp/current review','--phase','context','--step','inspect'];
+ const command=['/usr/bin/node','/tmp/installed skill/harness.mjs'];
+ assert.equal(agentCommands({command,steps:[{argv,needs:{SURFACE:'Choose the actual surface'}}]}),"/usr/bin/node '/tmp/installed skill/harness.mjs' experience --run '/tmp/current review' --phase context --step inspect\n# SURFACE: Choose the actual surface");
+ assert.match(agentCommands({command,steps:[],alternatives:[{argv:['report','--run','/tmp/current']}]}),/report --run \/tmp\/current$/);
+ assert.equal(agentCommands({command:['C:\\Program Files\\node.exe','C:\\Users\\O\'Brien\\harness.mjs'],shell:'powershell',steps:[{argv:['next','--run','C:\\Review Files\\one']}]}),"& 'C:\\Program Files\\node.exe' 'C:\\Users\\O''Brien\\harness.mjs' next --run 'C:\\Review Files\\one'");
 });
 test('patch parser preserves additions and removals as evidence',()=>{
  const files=parsePatch('diff --git a/a.js b/a.js\n--- a/a.js\n+++ b/a.js\n@@ -1 +1 @@\n-old\n+new\n');
