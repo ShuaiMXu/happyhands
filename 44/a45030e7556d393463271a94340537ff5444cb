@@ -1,0 +1,19 @@
+scripts/harness.mjs
+  s_df523630d1159e::t_dc3182ccb53e0d 340-341,398-399
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "44a45030e7556d393463271a94340537ff5444cb",
+  "prompts": {},
+  "sessions": {
+    "s_df523630d1159e": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a21c67-70e3-71d2-b852-91c1b461bdc1",
+        "model": "gpt-6.1-sol"
+      },
+      "human_author": "xushuai.133"
+    }
+  }
+}
