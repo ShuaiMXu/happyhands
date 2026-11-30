@@ -1,0 +1,84 @@
+.github/workflows/adapter-smoke.yml
+  h_a2d68672f84791 1-89
+apps/designer/cowart/operations.js
+  h_a2d68672f84791 186-188,190-218
+apps/designer/messages.js
+  h_a2d68672f84791 2604-2619
+capture-state.schema.json
+  h_a2d68672f84791 25-28
+packages/experience-core/hierarchy-check.js
+  h_a2d68672f84791 1-81
+packages/harness-core/ai-review.js
+  h_a2d68672f84791 1,7,74,165,221-317,320-353,358,365-368,384-394,397-412,416-418,420,423-432,435,437-438,447,454,462,469
+packages/harness-core/baseline-diagnosis.js
+  h_a2d68672f84791 19,97,143-169,200-201,208-212,214-243,251,254
+packages/harness-core/browser.js
+  h_a2d68672f84791 22-67,85,94,299-320,395-401,403-419,453-454,489,495
+packages/harness-core/capture-state.js
+  h_a2d68672f84791 73-76
+packages/harness-core/design-sources.js
+  h_a2d68672f84791 9-37,60-83,85
+packages/harness-core/deterministic-checks.js
+  h_a2d68672f84791 84-85,91-135
+packages/harness-core/diagnose-product.js
+  h_a2d68672f84791 29-35,64-68,73
+packages/harness-core/evaluate.js
+  h_a2d68672f84791 27-29,47,70-72,83-95,101-103,118-120,129
+packages/harness-core/evidence-policy.js
+  h_a2d68672f84791 10-11,25
+packages/harness-core/experience-cases.js
+  h_a2d68672f84791 16-17
+packages/harness-core/experience-orchestration.js
+  h_a2d68672f84791 27,30,32,58-71,73-81,84-95,139,144-147,149-153,156-161,167-216,248,251,277,281,283,285-287,298,301,307-309,316,319-320,323-324
+packages/harness-core/export.js
+  h_a2d68672f84791 108
+packages/harness-core/fast-check.js
+  h_a2d68672f84791 1-116
+packages/harness-core/headless-models.js
+  h_a2d68672f84791 9,12,14-16,25,27-32
+packages/harness-core/isolated-session.js
+  h_a2d68672f84791 1-44
+packages/harness-core/next-command.js
+  h_a2d68672f84791 68
+packages/harness-core/onboard.js
+  h_a2d68672f84791 57-64,232
+packages/harness-core/project-memory.js
+  h_a2d68672f84791 9-10,19-24,26-46,48-51,146-207
+packages/harness-core/review-costs.js
+  h_a2d68672f84791 23-62,141,144,147-155,164,170,193-195,204
+packages/harness-core/runner.js
+  h_a2d68672f84791 18,123-124,181,207,210-261,322
+packages/harness-core/share.js
+  h_a2d68672f84791 1-310
+packages/harness-core/store.js
+  h_a2d68672f84791 16-17,20-21,36-161,164-169,175-182,184-187,272,293-308,337-338,341-356,358-359,364-380,385,390-406,408-412
+packages/harness-core/technical-verification.js
+  h_a2d68672f84791 56,64-76,111
+packages/harness-core/visual-review-binding.js
+  h_a2d68672f84791 40,93
+packages/harness-core/visual-review.js
+  h_a2d68672f84791 81-89,94-102,106-110
+packages/skill-core/route-entries.js
+  h_a2d68672f84791 1-160
+packages/workbench/service.js
+  h_a2d68672f84791 2-4,23,154-155,159,171,195-199,262,270,280,493,499-507,755,796,822
+scripts/harness.mjs
+  h_a2d68672f84791 44-48,179-182,205,211,267-268,295-300,323-330,334-336,338,420-424,426,616-629,632-642,661-663
+skills/review-video/scripts/video-review.mjs
+  h_a2d68672f84791 15-38,51,89,94-95,98-101,148,150-154
+tests/remediation-phases.test.mjs
+  h_a2d68672f84791 1-580
+visual-review.schema.json
+  h_a2d68672f84791 712-728
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "9e76dbc60820e05960b233780874b2cfdd3422ec",
+  "prompts": {},
+  "humans": {
+    "h_a2d68672f84791": {
+      "author": "xushuai.133"
+    }
+  }
+}
