@@ -67,6 +67,7 @@ const LOCK_OWNER = /^(\d+)-[0-9a-f-]{36}$/;
 const LOCK_REAPER = /^reaping-(\d+)-[0-9a-f-]{36}$/;
 const LOCK_CLAIM = /^claim-[0-9a-f]{64}$/;
 const MAX_LOCK_CLAIMS = 32;
+const LOCK_RETIRE_RETRIES = 30;
 const LOCK_BUSY = ['EPERM', 'EACCES', 'EBUSY'];
 
 function processAlive(pid) {
@@ -119,7 +120,9 @@ async function removeLockMarker(lockPath, marker) {
   for (let attempt = 0; ; attempt++) {
     try { await rename(lockPath, retired); break; }
     catch (error) {
-      if (!LOCK_BUSY.includes(error.code) || attempt >= 10) throw error;
+      // Windows may retain open descendants during contention. Keep the same
+      // claim while they settle, with at most 4,650 ms of scheduled backoff.
+      if (!LOCK_BUSY.includes(error.code) || attempt >= LOCK_RETIRE_RETRIES) throw error;
       await new Promise(wait => setTimeout(wait, 10 * (attempt + 1)));
     }
   }
