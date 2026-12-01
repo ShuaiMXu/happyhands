@@ -1,0 +1,22 @@
+scripts/update-star-history.mjs
+  s_c3a809bd8a1ec1::t_e9ed22cee08eb3 15-19,26-28,30-31
+tests/star-history.test.mjs
+  s_c3a809bd8a1ec1::t_e9ed22cee08eb3 35,47,83,87-89,96-122
+  s_c3a809bd8a1ec1::t_c70370548c247e 123-125
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "1783503406096d292e93a83fda103544bba9fc6a",
+  "prompts": {},
+  "sessions": {
+    "s_c3a809bd8a1ec1": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a1862f-3e9c-7361-a6d6-1894f0493907",
+        "model": "gpt-6.1-sol"
+      },
+      "human_author": "ShuaiMXu <49175785+ShuaiMXu@users.noreply.github.com>"
+    }
+  }
+}
