@@ -4,7 +4,9 @@ import {unchangedControlEntries} from './unchanged-regression-controls.js';
 import {readVerificationFile,verificationHash} from './verification.js';
 
 function scopeKeys(run,review){
-  const evidenceIds=review?.attempt?.evidenceIds||run.retryAttempt?.evidenceIds||[];
+  // A historical artifact keeps its own evidence scope. A new retry's inputs
+  // cannot retroactively invalidate a parent's unchanged-control proof.
+  const evidenceIds=review?.attempt?.evidenceIds||[];
   const evidenceSources=new Set((run.manifest.reviewAttachments||[]).filter(item=>evidenceIds.includes(item.id)).map(item=>item.screenshot));
   const counterCaptures=['before','after'].flatMap(phase=>captureEntries(run.manifest.captures?.[phase]).filter(entry=>evidenceSources.has(entry.screenshot)).map(entry=>({phase,entry})));
   return new Set([...scopeReviewCaptures(run),...counterCaptures].map(({entry})=>captureKey(entry.stateId,entry.configurationId)));

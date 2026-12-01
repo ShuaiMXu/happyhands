@@ -171,3 +171,37 @@ test('small prescreened protocol retry retains attempt lineage and cannot reroll
   await assert.rejects(runAiVisualReview(directory,{cwd:join(root,'reroll'),signal:new AbortController().signal,prescreenUnchanged:true,retry:{reason:'Same method cannot reroll.'},generate:async()=>{calls++;}}),/unchanged methods require new evidence/);
   assert.equal(calls,1);
 });
+
+test('new counter-evidence on a prior prescreened control keeps the parent valid and inspects the control in the retry',async t=>{
+  const {directory,root}=await fixture(t);
+  await saveVisualReview(directory,review());
+  const previous=await loadRun(directory),old=previous.manifest.visualReviews[0],oldBytes=await readFile(join(directory,old.path));
+  const evidence=await saveReviewAttachment(directory,{screenshot:'after/control--desktop.png',fingerprint:verificationHash(controlImage),image:beforeImage,notes:'Synthetic new counter-evidence for a formerly prescreened control.'});
+  let calls=0;
+  const result=await runAiVisualReview(directory,{cwd:join(root,'evidence-retry'),signal:new AbortController().signal,prescreenUnchanged:true,evidenceRetry:{reason:'Inspect new counter-evidence for the previous unchanged control.',evidenceIds:[evidence.id]},generate:async(_command,args,options)=>{
+    calls++;
+    const context=JSON.parse(await readFile(join(options.cwd,'review-context.json')));
+    assert.equal(context.previousReview.attempt,undefined);
+    assert.deepEqual(context.previousReview.unchangedRegressionControls,[control()]);
+    assert.equal(context.reviewAttempt.kind,'evidence-retry');
+    assert.deepEqual(context.reviewAttempt.evidenceIds,[evidence.id]);
+    assert.deepEqual(context.evidence.map(item=>item.reference),['before/target--desktop.png','before/control--desktop.png','after/target--desktop.png','after/control--desktop.png']);
+    assert.equal(context.annotations[0].screenshot,'after/control--desktop.png');
+    await writeFile(args[args.indexOf('-o')+1],JSON.stringify({verdict:'needs-evidence',screenshotRefs:context.allowedScreenshotRefs,findings:[],findingResolutions:[],rationale:'Synthetic retry inspects the new control evidence without changing historical scope.',limitations:['Test fixture only.']}));
+  }});
+  assert.equal(calls,1);
+  assert.equal(result.attempt.kind,'evidence-retry');
+  assert.deepEqual(result.attempt.evidenceIds,[evidence.id]);
+  assert.equal(result.attempt.previousReviewPath,old.path);
+  assert.equal(result.unchangedRegressionControls,undefined);
+  assert.deepEqual(result.attachmentRefs,[evidence.id]);
+  const current=await loadRun(directory);
+  assert.deepEqual(current.manifest.visualReviewHistory,[old]);
+  assert.equal(current.manifest.visualReviews.length,1);
+  assert.deepEqual(await readFile(join(directory,old.path)),oldBytes);
+  const historical=await readVisualReviewBinding({...current,retryAttempt:result.attempt},old,{requireBound:true});
+  assert.equal(historical.status,'bound');
+  assert.equal(historical.review.attempt,undefined);
+  assert.deepEqual(historical.review.unchangedRegressionControls,[control()]);
+  assert.equal((await readVisualReviewBinding(current,current.manifest.visualReviews[0],{requireBound:true})).status,'bound');
+});
