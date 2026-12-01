@@ -12,19 +12,23 @@ const pages = JSON.parse(api([`repos/${repository}/stargazers/history?per_page=3
 const now = new Date();
 const date = value => new Date(value).toISOString().slice(0, 10);
 const lastDay = date(now);
-const weekSeconds = 7 * 86400;
+// GitHub's calendar boundaries need not be UTC. A one-day margin accommodates
+// offset/DST changes without accepting duplicate or skipped calendar weeks.
+const daySeconds = 86400;
+const minimumWeekSeconds = 6 * daySeconds;
+const maximumWeekSeconds = 8 * daySeconds;
 const created = new Date(metadata.created_at);
 if (!Number.isFinite(created.getTime()) || !Array.isArray(pages) ||
     pages.some(page => !Array.isArray(page))) {
   throw new Error('Invalid GitHub star history; existing charts were retained.');
 }
 const rows = pages.flat();
-const creationSunday = Date.UTC(created.getUTCFullYear(), created.getUTCMonth(),
-  created.getUTCDate() - created.getUTCDay()) / 1000;
-if (!rows.length || now.getTime() - rows[0]?.week * 1000 > (weekSeconds + 86400) * 1000 ||
-    rows.at(-1)?.week !== creationSunday || rows.some((row, index) =>
+const creationAgeSeconds = created.getTime() / 1000 - rows.at(-1)?.week;
+if (!rows.length || now.getTime() / 1000 - rows[0]?.week > maximumWeekSeconds ||
+    creationAgeSeconds < 0 || creationAgeSeconds > maximumWeekSeconds || rows.some((row, index) =>
   !Number.isSafeInteger(row?.week) || row.week < 0 || row.week * 1000 > now.getTime() ||
-  (index > 0 && rows[index - 1].week - row.week !== weekSeconds) ||
+  (index > 0 && (rows[index - 1].week - row.week < minimumWeekSeconds ||
+    rows[index - 1].week - row.week > maximumWeekSeconds)) ||
   !Array.isArray(row.days) || row.days.length !== 7 ||
   row.days.some(n => !Number.isSafeInteger(n) || n < 0) ||
   !Number.isSafeInteger(row.total) || row.days.reduce((sum, n) => sum + n, 0) !== row.total

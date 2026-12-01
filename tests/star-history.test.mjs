@@ -32,7 +32,7 @@ const fixture = JSON.parse(process.env.HH_STAR_FIXTURE);
 childProcess.execFileSync = (command, args) => {
   if (command !== 'gh' || args[0] !== 'api') throw new Error('Unexpected command');
   if (fixture.failure) throw new Error('GitHub authentication failed');
-  return JSON.stringify(args.includes('--paginate') ? fixture.pages : {created_at: '2026-10-25T14:10:24Z', stargazers_count: fixture.count});
+  return JSON.stringify(args.includes('--paginate') ? fixture.pages : {created_at: fixture.created, stargazers_count: fixture.count});
 };
 syncBuiltinESMExports();
 const NativeDate = Date;
@@ -44,7 +44,7 @@ globalThis.Date = class extends NativeDate {
   return {
     run: (overrides = {}) => exec(process.execPath, ['--import', pathToFileURL(mock).href, script], {
       cwd: root,
-      env: {...process.env, HH_STAR_FIXTURE: JSON.stringify({pages: [rows.slice(0, 1), rows.slice(1)], count: 4, now: '2026-11-12T01:23:00Z', ...overrides})},
+      env: {...process.env, HH_STAR_FIXTURE: JSON.stringify({pages: [rows.slice(0, 1), rows.slice(1)], count: 4, created: '2026-10-25T14:10:24Z', now: '2026-11-12T01:23:00Z', ...overrides})},
     }),
     read: () => Promise.all(assets.map(name => readFile(join(root, 'assets', 'readme', name), 'utf8'))),
   };
@@ -80,12 +80,46 @@ test('API errors and malformed, missing or out-of-order weeks retain every chart
     {failure: true},
     {pages: []},
     {pages: [[rows[0], rows[2]]]},
+    {pages: [[rows[0], rows[0], ...rows.slice(1)]]},
     {pages: [[...rows].reverse()]},
     {pages: [[{...rows[0], total: 9}, ...rows.slice(1)]]},
     {pages: [rows.slice(0, 2)]},
+    {pages: [[{...rows[0], week: week('2026-11-15')}, ...rows.slice(1)]]},
+    {now: '2026-11-17T01:23:00Z'},
+    {created: '2026-11-03T14:10:24Z'},
   ]) {
     await assert.rejects(f.run(overrides));
     assert.deepEqual(await f.read(), initial);
+  }
+});
+
+test('non-UTC calendar weeks spanning daylight saving changes refresh without requiring UTC Sundays', async t => {
+  const f = await fixture(t);
+  for (const {created, now, boundaries} of [
+    {
+      // New York's spring change produces a 167-hour week.
+      created: '2026-03-01T14:10:24Z', now: '2026-03-19T01:23:00Z',
+      boundaries: ['2026-03-15T00:00:00-04:00', '2026-03-08T00:00:00-05:00', '2026-03-01T00:00:00-05:00'],
+    },
+    {
+      // Sydney's autumn change produces a 169-hour week and UTC Saturday dates.
+      created: '2026-03-28T14:10:24Z', now: '2026-04-15T01:23:00Z',
+      boundaries: ['2026-04-12T00:00:00+10:00', '2026-04-05T00:00:00+11:00', '2026-03-29T00:00:00+11:00'],
+    },
+  ]) {
+    const shiftedRows = rows.map((row, index) => ({...row, week: week(boundaries[index])}));
+    await f.run({created, now, pages: [[shiftedRows[0]], shiftedRows.slice(1)]});
+    const initial = await f.read();
+    const snapshot = JSON.parse(initial[0]);
+    assert.equal(snapshot.totalStars, 3);
+    assert.deepEqual(snapshot.series, shiftedRows.toReversed().map((row, index) => ({
+      date: new Date(row.week * 1000).toISOString().slice(0, 10), stars: index === 2 ? 3 : 1,
+    })));
+    // Truncated pagination and a skipped internal week still retain the last good assets.
+    for (const incomplete of [shiftedRows.slice(0, -1), [shiftedRows[0], shiftedRows[2]]]) {
+      await assert.rejects(f.run({created, now, pages: [incomplete]}));
+      assert.deepEqual(await f.read(), initial);
+    }
   }
 });
 
