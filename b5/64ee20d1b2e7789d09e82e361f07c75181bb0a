@@ -1,0 +1,24 @@
+tests/run-lock-release.test.mjs
+  s_c3a809bd8a1ec1::t_729f40578c23d2 1-131
+packages/harness-core/store.js
+  s_c3a809bd8a1ec1::t_29807f55502133 380,441-443,451-465
+.github/workflows/checks.yml
+  s_c3a809bd8a1ec1::t_b22e7335eea40f 31
+  s_c3a809bd8a1ec1::t_b6b1d9d09f0a5a 29-30
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "b564ee20d1b2e7789d09e82e361f07c75181bb0a",
+  "prompts": {},
+  "sessions": {
+    "s_c3a809bd8a1ec1": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a1862f-3e9c-7361-a6d6-1894f0493907",
+        "model": "gpt-6.1-sol"
+      },
+      "human_author": "ShuaiMXu <49175785+ShuaiMXu@users.noreply.github.com>"
+    }
+  }
+}
