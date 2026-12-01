@@ -47,6 +47,10 @@ export function nextCliCommand(state, manifest, directory, {pendingSelf = false,
     }
     case 'needs-diagnosis':
       return {actor: 'agent', steps: [step(['model-diagnose', ...run(directory)])], alternatives: [step(['diagnose', ...run(directory)])]};
+    case 'needs-diagnosis-report':
+      return {actor:'agent', before:state.reason, steps:[step(['report', ...run(directory)])]};
+    case 'diagnosis-needs-evidence':
+      return {actor:'agent', before:state.reason, steps:[], alternatives:[step(['model-diagnose', ...run(directory)]), step(['report', ...run(directory)])]};
     case 'awaiting-confirmation':
       if (authorizedFinding) return {actor: 'agent', steps: [
         step(['repair-scope', ...run(directory), '--finding', authorizedFinding.id, '--diagnosis-hash', authorizedFinding.diagnosisHash])
@@ -103,7 +107,7 @@ export function nextCliCommand(state, manifest, directory, {pendingSelf = false,
     case 'needs-foundation-approval':
       return {actor: 'user', ask: 'A person must approve the Design Foundation.', steps: [step(['foundation-approve', ...run(directory), '--input', 'APPROVAL_JSON'], {APPROVAL_JSON: 'the approval the user reviewed'})]};
     case 'complete':
-      return {actor: null, steps: []};
+      return {actor: null, steps: [], ...(state.completionKind === 'diagnosis' ? {alternatives:[step(['report', ...run(directory)])]} : {})};
     default:
       return {actor: 'user', ask: state.reason || 'The run is blocked; show the user the reason.', steps: []};
   }

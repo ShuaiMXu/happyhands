@@ -10,17 +10,20 @@ const $=id=>document.getElementById(id);
 const make=(tag,cls,text)=>{const el=createControl(tag);if(cls)el.className=cls;if(text!==undefined)el.textContent=text;return el;};
 const message=text=>{if($('studio-message'))$('studio-message').textContent=text;};
 export function stageCommand(run){
- const m=run.manifest,s=workflowState(m).stage,dir=`.harness/runs/${m.id}`,f=m.findingId || run.diagnosis?.findings?.[0]?.id || t('‹问题 ID›');
+ const m=run.manifest,state=workflowState(m),s=state.stage,dir=run.directory?JSON.stringify(run.directory):`.harness/runs/${m.id}`,f=m.findingId || run.diagnosis?.findings?.[0]?.id || t('‹问题 ID›');
  const prefix=`pnpm harness `,newRun=`${prefix}init --spec ${dir}/experience.json${m.url ? ` --url ${JSON.stringify(m.url)}` : ' --mode bootstrap'}`;
  const commands={
  'needs-baseline':t`capture --run ${dir} --phase before --url ‹预览地址›`,
+ 'needs-experience-audit':`experience --run ${dir} --phase context --step inspect`,
+ 'needs-design-decision':`experience --run ${dir} --phase context`,
+ 'needs-diagnosis-report':`report --run ${dir}`, 'diagnosis-needs-evidence':`next --run ${dir}`,
  'needs-diagnosis':`diagnose --run ${dir}`,'awaiting-confirmation':t`confirm --run ${dir} --finding ${f} --verdict supported --note ‹确认理由›`,
  'needs-plan':`plan --run ${dir} --finding ${f}`,'needs-execution':t`execute --run ${dir} --repo ‹项目仓库路径› --agent codex`,
  'needs-after-capture':t`capture --run ${dir} --phase after --url ‹隔离工作区预览地址›`,
  'needs-structural-evaluation':`evaluate --run ${dir}`,'needs-visual-qa':`attest --run ${dir} --input ‹visual-qa.json›`,
  'visual-qa-failed':t`judge --run ${dir} --decision reject --reason ‹拒绝理由›`,
  'awaiting-judgment':t`judge --run ${dir} --decision ‹accept/reject› --reason ‹判断理由›`,
- 'complete':`skill --run ${dir} --skill judgment-distiller`,
+ 'complete':state.completionKind==='diagnosis'?`report --run ${dir}`:`skill --run ${dir} --skill judgment-distiller`,
  'needs-absent-baseline':t`baseline --run ${dir} --reason ‹缺少基线的原因›`,
  'needs-foundation-approval':t`foundation-approve --run ${dir} --input ‹批准文件.json›`,
  'needs-first-render-plan':`plan --run ${dir}`};
@@ -106,7 +109,7 @@ export async function renderCanvas(container,run,previous={}){
  if(selected && nodeMap.has(selected))choose(nodeMap.get(selected));else{inspect(null);if(selected)message(t('所选状态已不在最新数据中。'));selected=null;}
  const state=workflowState(run.manifest),{command,newRun}=stageCommand(run);$('pd-stage-title').textContent=stageLabel(state.stage);$('pd-stage-badge').textContent=state.stage==='complete'?t('已记录'):state.blocked?t('需要确认'):t('待完成');$('pd-stage-card').dataset.blocked=String(state.blocked);
  const descriptions={'needs-diagnosis':t('截图已就绪。运行诊断，将问题与当前证据关联。'),'awaiting-confirmation':t('先查看问题引用的截图，再确认本次要解决的问题与范围。'),'needs-after-capture':t('先启动隔离工作区的预览，再采集相同状态与视口。'),'needs-visual-qa':t('由独立审阅者检查全部配对截图，记录视觉复核证明。'),'awaiting-judgment':t('依据结构检查和视觉复核，记录接受或拒绝的理由。'),'complete':t('判断已保留在记录中。下一轮从新的证据开始。'),'needs-foundation-approval':t('新页面必须遵循人工批准的设计基础。'),'visual-qa-failed':t('存在未解决的视觉问题，只能记录拒绝。')};
- $('pd-stage-desc').textContent=descriptions[state.stage] || workflowReason(state, run.manifest) || t('在本地终端完成操作，再导出记录并重新读取。');$('pd-stage-cmd-text').textContent=command;
+ $('pd-stage-desc').textContent=state.completionKind==='diagnosis'?t('本轮诊断报告已交付；查看结论、范围和限制。'):descriptions[state.stage] || workflowReason(state, run.manifest) || t('在本地终端完成操作，再导出记录并重新读取。');$('pd-stage-cmd-text').textContent=command;
  const follow=$('studio-followup');follow.replaceChildren();if(state.stage==='complete'){if(run.manifest.judgment)follow.append(make('p','',`${t(run.manifest.judgment.decision)} / ${run.manifest.judgment.reason}`));const next=findings.find(f=>f.id!==run.manifest.findingId);follow.append(make('p','',next?t`下一项：${next.id} / ${next.title}`:t('本轮没有剩余诊断问题。')));const pre=make('code','',newRun);pre.style.overflowWrap='anywhere';follow.append(pre);}
  on($('pd-stage-copy'),'click',async()=>{try{await navigator.clipboard.writeText(command);message(t('操作命令已复制。占位项需替换为你的项目信息。'));}catch{const range=document.createRange();range.selectNodeContents($('pd-stage-cmd-text'));const sel=getSelection();sel.removeAllRanges();sel.addRange(range);message(t('请按 Ctrl+C / ⌘C 复制所选命令。'));}});
  if(location.hash===`#stage=${state.stage}`){$('studio-command-details').open=true;}

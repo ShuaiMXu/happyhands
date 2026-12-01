@@ -214,6 +214,11 @@ export async function exportRun({ directory, outputRoot, allowPendingBootstrap =
     if (await copyIfPresent(join(run.directory, name), join(target, name))) copied.push(name);
   }
   if(staleModelDiagnosis)await writeJson(join(target,'diagnosis.json'),staleModelDiagnosis);
+  if(run.manifest.diagnosisState?.reportDelivered){
+    const bytes=await readFile(join(run.directory,'report.html'));
+    if(createHash('sha256').update(bytes).digest('hex')!==run.manifest.diagnosisReport.sha256)throw Error('Diagnostic report changed during export.');
+    await writeFile(join(target,'report.html'),bytes);copied.push('report.html');
+  }
   if(run.manifest.judgmentWithdrawal){
     await copyFile(join(run.directory,JUDGMENT_WITHDRAWAL),join(target,JUDGMENT_WITHDRAWAL));copied.push(JUDGMENT_WITHDRAWAL);
   }

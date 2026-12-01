@@ -9,13 +9,14 @@ import {technicalWorkflow} from './evidence-policy.js';
 import {readFile, writeFile} from 'node:fs/promises';
 import {createHash} from 'node:crypto';
 import {extname, join, resolve} from 'node:path';
-import {loadRun} from './store.js';
+import {loadRun, saveDiagnosisReport} from './store.js';
+import {isReportableFinding} from './finding-admission.js';
 import {captureEntries} from './capture-state.js';
 import {matchedCriterionStates} from './criterion-evidence.js';
 import {criterionSourceChanges} from './criterion-source-evidence.js';
 import {experienceFor} from './experience-orchestration.js';
 import {readVisualReviewBinding} from './visual-review-binding.js';
-import {visualReviewFor} from './workflow.js';
+import {visualReviewFor, workflowState} from './workflow.js';
 import {memoryChecks} from './memory-checks.js';
 
 const MAX_IMAGE_BYTES = 12 * 1024 * 1024;
@@ -28,6 +29,7 @@ export function escapeHtml(value) {
 function stageLine(manifest) {
   const technical = technicalWorkflow(manifest, {});
   if (technical) return technical.stage;
+  if (workflowState(manifest).completionKind === 'diagnosis') return 'diagnostic report · no reportable candidates';
   if (manifest.judgment) return 'judged';
   if (manifest.visualReviews?.length) return 'visual QA recorded';
   if (manifest.evaluation) return 'evaluated';
@@ -61,8 +63,8 @@ function figure(image, caption) {
 }
 
 function findingsTable(diagnosis) {
-  const findings = diagnosis?.findings || [];
-  if (!findings.length) return '<p class="muted">No findings were recorded for this run.</p>';
+  const findings = (diagnosis?.findings || []).filter(isReportableFinding);
+  if (!findings.length) return '<p class="muted">No reportable repair candidates were recorded for this captured scope.</p>';
   const rows = findings.map(finding => `<tr>
     <td><strong>${escapeHtml(finding.title)}</strong><br><span class="muted">${escapeHtml(finding.id)}</span></td>
     <td>${escapeHtml(finding.verificationStatus)}</td>
@@ -75,7 +77,14 @@ function findingsTable(diagnosis) {
 function gateList(run) {
   const m = run.manifest;
   const technical = technicalWorkflow(m, {});
-  const rows = technical ? [
+  const diagnostic = workflowState(m).completionKind === 'diagnosis';
+  const rows = diagnostic ? [
+    ['Baseline capture', 'recorded'],
+    ['Diagnosis', 'complete · no reportable repair candidates in the captured scope'],
+    ['Repair execution', 'not required · no candidate selected'],
+    ['Independent visual QA', 'not assessed · diagnostic completion is not a quality pass'],
+    ['Human judgment', 'not requested · no change submitted for acceptance']
+  ] : technical ? [
     ['Evidence level', technical.level],
     ['Declared check', m.evidencePolicy.kind],
     ['Before', m.technicalEvidence?.before?.status || 'missing'],
@@ -236,6 +245,9 @@ export async function buildRunReport({directory, outputPath} = {}) {
 <h2>Gates</h2>
 ${gateList(run)}
 
+${manifest.diagnosisState?.summary ? `<h2>Baseline diagnosis</h2><p>${escapeHtml(manifest.diagnosisState.summary)}</p><p class="muted">${escapeHtml((manifest.diagnosisState.limitations || []).join(' '))}</p>` : ''}
+${workflowState(manifest).completionKind === 'diagnosis' ? '<p>Diagnosis is complete for the captured scope. This report does not establish a quality pass, an absence of issues outside that scope, or human acceptance.</p>' : ''}
+
 ${trace}
 ${regressions.length ? `<h2>Historical regression checks</h2><dl>${regressions.map(row=>`<dt>${escapeHtml(row.failureClass || row.id)}</dt><dd>${escapeHtml([row.status,row.result,row.reason].filter(Boolean).join(' · '))}${row.evidence?.path ? ` · ${escapeHtml(row.evidence.path)}` : ''}</dd>`).join('')}</dl>` : ''}
 ${manifest.technicalEvidence ? `<h2>Technical verification</h2><pre>${escapeHtml(JSON.stringify(manifest.technicalEvidence, null, 2))}</pre>` : ''}
@@ -257,6 +269,9 @@ ${images}
 </html>
 `;
   const target = resolve(outputPath || join(directory, 'report.html'));
-  await writeFile(target, html, 'utf8');
-  return {path: target, bytes: Buffer.byteLength(html), findings: diagnosis?.findings?.length || 0, images: (html.match(/data:image\//g) || []).length};
+  if (workflowState(manifest).completionKind === 'diagnosis') {
+    await saveDiagnosisReport(directory, {html, diagnosisHash:manifest.diagnosisState.hash});
+    if (target !== join(run.directory, 'report.html')) await writeFile(target, html, 'utf8');
+  } else await writeFile(target, html, 'utf8');
+  return {path: target, bytes: Buffer.byteLength(html), findings: (diagnosis?.findings || []).filter(isReportableFinding).length, images: (html.match(/data:image\//g) || []).length};
 }

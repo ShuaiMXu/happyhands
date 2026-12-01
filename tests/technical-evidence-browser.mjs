@@ -4,7 +4,8 @@ import {readFile, readdir, writeFile} from 'node:fs/promises';
 import {createServer} from 'node:http';
 import {join} from 'node:path';
 import {technicalProject} from './helpers/technical-project.mjs';
-import {createRun,loadRun} from '../packages/harness-core/store.js';
+import {createRun,loadRun,saveOnboarding} from '../packages/harness-core/store.js';
+import {loadProjectConfig,publicProjectConfig,inspectRepository} from '../packages/harness-core/onboard.js';
 import {readVerificationEvidence} from '../packages/harness-core/verification.js';
 import {projectMemoryRegistry} from '../packages/harness-core/project-memory.js';
 
@@ -143,9 +144,13 @@ test('next reruns bound specialist checks after the captured preview has stopped
   const config={version:'0.1',mode:'review',spec:'experience.json',repo:p.repo,url,capturePlan:planPath,
     start:{command:'node',args:['serve.mjs',String(port)]},verificationChecks:[{id:'menu',command:'node',args:['check.mjs','{url}','{out}'],stage:'normal-layout',method:'Fetch the bound preview and check its heading',limitations:['HTTP probe only'],stateIds:['menu'],screenshots:[]}]};
   await writeFile(configPath,JSON.stringify(config));
-  const directory=await p.invoke('onboard','--config',configPath,'--out',join(p.root,'runs'));
-  await p.invoke('confirm','--run',directory,'--finding',p.spec.findings[0].id,'--verdict','supported','--note','Replay the original fixture preview');
+  // Explicit legacy fixture: this test isolates specialist evidence replay;
+  // public visual entry policy is covered by review-entry-policy.test.mjs.
+  const {directory}=await createRun({spec:p.spec,url,outputRoot:p.root});
+  await saveOnboarding(directory,{status:'ready',config:publicProjectConfig(await loadProjectConfig(configPath)),repository:await inspectRepository(p.repo)});
   const preview=await serve(t,p.repo,port);
+  await p.invoke('capture','--run',directory,'--phase','before','--plan',planPath,'--repo',p.repo,'--bind-evidence','true');
+  await p.invoke('confirm','--run',directory,'--finding',p.spec.findings[0].id,'--verdict','supported','--note','Replay the original fixture preview');
   await p.invoke('capture','--run',directory,'--phase','after','--plan',planPath,'--repo',p.repo);
   await p.invoke('evaluate','--run',directory);
   const next=JSON.parse(await p.invoke('next','--run',directory));
@@ -171,9 +176,9 @@ test('a Hero layout change stays at the visual gate after real matched captures 
     `<main><h1 style="font-size:${size}px">Browse design resources</h1><a href="#library">Browse library</a></main>`;
   const p = await technicalProject(t, {'index.html':page(28)});
   const {url:baseline} = await serve(t,p.repo);
-  // The low-level visual entry still enforces independent QA and keeps this
-  // fixture focused on the evidence gate rather than authoring a design audit.
-  const run = await p.invoke('init','--spec',join(p.root,'experience.json'),'--url',baseline,'--out',join(p.root,'runs'));
+  // This explicit legacy fixture isolates independent QA from the audit gate
+  // required by every new public visual review entry.
+  const {directory:run} = await createRun({spec:p.spec,url:baseline,outputRoot:p.root});
   await p.invoke('capture','--run',run,'--phase','before');
   await p.invoke('confirm','--run',run,'--finding',p.spec.findings[0].id,'--verdict','supported','--note','Fixture Hero typography change');
   await p.fix({'index.html':page(34)});

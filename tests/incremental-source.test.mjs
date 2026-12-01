@@ -16,7 +16,7 @@ import {criterionSourceChanges} from '../packages/harness-core/criterion-source-
 import {exportRun} from '../packages/harness-core/export.js';
 import {createWorkbench} from '../packages/workbench/service.js';
 import {captureEntries,configurationsForState,captureKey} from '../packages/harness-core/capture-state.js';
-import {readIncrementalCapturePlan,assertIncrementalRecapture,selectedCapturePlan} from '../packages/harness-core/incremental-capture.js';
+import {readIncrementalCapturePlan,writeIncrementalCapturePlan,assertIncrementalRecapture,selectedCapturePlan} from '../packages/harness-core/incremental-capture.js';
 import {runAiVisualReview} from '../packages/workbench/ai-review.js';
 import {verificationHash} from '../packages/harness-core/verification.js';
 import {executeWithAgent} from '../packages/harness-core/runner.js';
@@ -88,10 +88,18 @@ test('onboarding captures only declared affected states and later changes cannot
   terminal=await waitForJob(service,job.id);
   assert.equal(terminal.status,'succeeded',terminal.error);
   assert.deepEqual(requested[0].states.map(state=>state.id),['home']);assert.equal(requested[0].configurations.length,2);
-  let next=await loadRun(join(root,'.harness','runs',terminal.result.runId));const record=await readIncrementalCapturePlan(next,plan);
+  let next=await loadRun(join(root,'.harness','runs',terminal.result.runId)),record=await readIncrementalCapturePlan(next,plan);
+  assert.equal(next.manifest.experiencePolicy,'task-design-review@2');assert.equal(terminal.result.awaiting,'experience-audit');
   assert.deepEqual(record.selection.excludedStateIds,['about']);assert.deepEqual(record.selection.reviewedStateIds,[]);
   const exported=await exportRun({directory:next.directory,outputRoot:join(root,'selected-export')});assert.ok(exported.files.includes('incremental-capture-plan.json'));
   assert.deepEqual(await readIncrementalCapturePlan({...next,directory:exported.directory}),record);
+  // The remaining assertions isolate legacy incremental repair. The public
+  // review above remains untouched at its required experience-audit gate.
+  const legacy=await createRun({spec:next.spec,url:next.manifest.url,outputRoot:join(root,'.harness','runs'),id:'legacy-incremental'});
+  const incrementalCapturePlan=await writeIncrementalCapturePlan(legacy,plan,next.manifest.onboarding.incrementalReview.delta);
+  await saveOnboarding(legacy.directory,{...next.manifest.onboarding,incrementalCapturePlan});
+  await captureWithDesignSystem({directory:legacy.directory,repo,phase:'before',capture:()=>plannedFixtureCapture({directory:legacy.directory,phase:'before',plan:selectedCapturePlan(plan,record.selection)})});
+  next=await loadRun(legacy.directory);record=await readIncrementalCapturePlan(next,plan);
   await confirmFinding(next.directory,'F1','supported','Synthetic incremental correction');await savePlan(next.directory,'F1');next=await loadRun(next.directory);
   const fingerprintBeforePackage=await repositoryFingerprint(repo),installedConfig=join(repo,'node_modules','preset','tsconfig.json');
   await writeFile(installedConfig,'{"compilerOptions":{"strict":true}}');assert.deepEqual(await repositoryFingerprint(repo),fingerprintBeforePackage);
@@ -211,5 +219,5 @@ test('workbench onboarding records the current verified delta and binds it to th
   const next=await loadRun(join(root,'.harness','runs',terminal.result.runId)),plan=next.manifest.onboarding.incrementalReview;
   assert.equal(plan.mode,'incremental');assert.deepEqual(plan.changedFiles,['src/components/Button.js']);
   assert.deepEqual(plan.delta.current,next.manifest.captures.before.incrementalSource.fingerprint);assert.equal(captures,1);
-  assert.ok(next.manifest.skills.some(skill=>skill.id==='content-design-reviewer'));
+  assert.ok(plan.skills.includes('content-design-reviewer'));assert.equal(next.manifest.diagnosis,null);assert.equal(terminal.result.awaiting,'experience-audit');
 });

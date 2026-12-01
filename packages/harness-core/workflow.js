@@ -77,6 +77,11 @@ export function workflowState(manifest) {
   // human-decision gates instead of asking the user to edit the project again.
   if (manifest.captures.after && manifest.confirmation?.verdict === 'supported') return fromExecution(manifest, result);
   if (!manifest.diagnosis) return { ...result, stage: 'needs-diagnosis', next: 'diagnose' };
+  if (!manifest.confirmation && manifest.diagnosisState?.status === 'needs-evidence') return { ...result, stage:'diagnosis-needs-evidence', blocked:true, reason:manifest.diagnosisState.reason || 'Baseline diagnosis needs more evidence.', next:'Complete the baseline evidence and retry diagnosis.' };
+  if (!manifest.confirmation && manifest.diagnosisState?.status === 'complete' && manifest.diagnosisState.reportableFindingCount === 0) {
+    const delivered = manifest.diagnosisState.reportDelivered;
+    return {...result, stage:delivered ? 'complete' : 'needs-diagnosis-report', completionKind:'diagnosis', next:delivered ? null : 'report', reason:'No reportable repair candidates were found in the captured scope. Diagnostic completion does not establish a quality pass or human acceptance.'};
+  }
   if (!manifest.confirmation) return { ...result, stage: 'awaiting-confirmation', blocked: true, reason: 'Diagnosis is ready. Request automatic repair; final acceptance remains with the user.', next: 'repair' };
   if (manifest.confirmation.verdict === 'stale') return { ...result, stage: 'finding-stale', blocked: true, reason: 'The selected finding no longer matches the baseline.', next: 'Start a new diagnosis or run.' };
   if(['task-design-review@1','task-design-review@2'].includes(manifest.experiencePolicy)&&!manifest.designDecision)return {...result,stage:'needs-design-decision',next:'experience --phase context, then experience --phase decision --input FILE'};

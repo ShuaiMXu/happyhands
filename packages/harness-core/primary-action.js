@@ -2,6 +2,10 @@ import { workflowState } from './workflow.js';
 
 const actions = {
   'needs-baseline': ['restart', '采集起始界面', '连接当前源码并开启新的基线采集。'],
+  'needs-experience-audit': ['agent-command', '开始体验审阅', '先检查原图和用户任务，再由代理记录体验审阅。查看本轮继续命令。'],
+  'needs-design-decision': ['agent-command', '记录设计决策', '根据已核实的问题记录方案、取舍和验证标准，再生成修改计划。'],
+  'needs-diagnosis-report': ['agent-command', '生成诊断报告', '当前诊断没有可录入的问题。生成报告，交付任务范围、结论和限制。'],
+  'diagnosis-needs-evidence': ['agent-command', '补齐诊断证据', '诊断证据仍不完整。查看限制并补充证据，再继续诊断。'],
   'needs-diagnosis': ['diagnose', '诊断已有证据', '从已采集的页面整理有来源的问题。'],
   'awaiting-confirmation': ['repair', '一键修复', '自动核实问题并在隔离工作区修改，完成检查与独立复核后，由你审阅最终结果。'],
   'needs-plan': ['repair', '一键修复', '自动核实问题并在隔离工作区修改，完成检查与独立复核后，由你审阅最终结果。'],
@@ -26,11 +30,13 @@ const actions = {
 };
 
 export function primaryActionForStage(stage,manifest={}) {
+  if(stage==='complete'&&manifest.completionKind==='diagnosis')return {stage,kind:'agent-command',label:'查看诊断报告',description:'本轮诊断报告已交付；查看结论、范围和限制。'};
   if(stage==='complete'&&manifest.judgment?.decision==='accept'&&manifest.execution?.worktree&&manifest.execution?.branch)return {stage,kind:manifest.pullRequest?'open-pr':'pull-request',label:manifest.pullRequest?'查看 PR':'提交 PR',description:'将已采纳的修改提交为草稿 PR，保留最终代码审阅。'};
   const entry = actions[stage];
   return entry ? { stage, kind: entry[0], label: entry[1], description: entry[2] } : null;
 }
 
 export function reviewPrimaryAction(manifest) {
-  return primaryActionForStage(workflowState(manifest).stage,manifest);
+  const state=workflowState(manifest);
+  return primaryActionForStage(state.stage,{...manifest,...state});
 }
