@@ -1,0 +1,21 @@
+tests/unchanged-controls-review.test.mjs
+  s_c3a809bd8a1ec1::t_87041288071ac2 174-207
+packages/harness-core/unchanged-regression-control-proof.js
+  s_c3a809bd8a1ec1::t_0e1d295a2c8903 7-9
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "3f052dcf33700ea31de69ea4a8559c3f6672eb82",
+  "prompts": {},
+  "sessions": {
+    "s_c3a809bd8a1ec1": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a1862f-3e9c-7361-a6d6-1894f0493907",
+        "model": "gpt-6.1-sol"
+      },
+      "human_author": "ShuaiMXu <49175785+ShuaiMXu@users.noreply.github.com>"
+    }
+  }
+}
