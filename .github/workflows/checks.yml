@@ -28,7 +28,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
       # Surface platform-specific lock failures before the longer full suite.
       - name: Lock regressions
-        run: node --import ./tests/helpers/isolated-git.mjs --test tests/run-integrity.test.mjs tests/run-integrity-claims.test.mjs tests/run-lock-fencing.test.mjs tests/run-lock-retry.test.mjs tests/run-lock-release.test.mjs
+        run: node --import ./tests/helpers/isolated-git.mjs --test tests/run-integrity.test.mjs tests/run-integrity-claims.test.mjs tests/run-lock-fencing.test.mjs tests/run-lock-retry.test.mjs tests/run-lock-release.test.mjs tests/run-lock-inspection-queue.test.mjs
       - run: pnpm test:unit
       # This focused image-loading regression uses Chrome supplied by hosted runners.
       - run: node --test tests/image-loading-browser.mjs

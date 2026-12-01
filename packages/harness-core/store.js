@@ -214,6 +214,26 @@ const LOCK_CLAIM = /^claim-[0-9a-f]{64}$/;
 const MAX_LOCK_CLAIMS = 32;
 const LOCK_RETIRE_RETRIES = 30;
 const LOCK_BUSY = ['EPERM', 'EACCES', 'EBUSY'];
+const lockInspectionTurns = new Map();
+
+async function withLockInspection(lockPath, inspect) {
+  // Readers in this process must stop opening descendants while a queued
+  // retirement moves the directory on Windows. The ticket only covers lock
+  // inspection/reclamation or release, never the caller's operation or wait.
+  const previous = lockInspectionTurns.get(lockPath);
+  let release;
+  const turn = new Promise(resolve => { release = resolve; });
+  lockInspectionTurns.set(lockPath, turn);
+  try {
+    if (previous) await previous;
+    return await inspect();
+  } finally {
+    // Tickets always resolve, even when inspect rejects, so failures cannot
+    // poison later turns. Only the final queued turn may remove this key.
+    release();
+    if (lockInspectionTurns.get(lockPath) === turn) lockInspectionTurns.delete(lockPath);
+  }
+}
 
 function processAlive(pid) {
   try { process.kill(pid, 0); return true; }
@@ -403,7 +423,7 @@ async function withLedgerLock(directory, name, operation, { maxAttempts, interva
         break;
       } catch (error) {
         if (!['EEXIST', 'ENOTEMPTY', 'ENOTDIR', ...LOCK_BUSY].includes(error.code)) throw error;
-        const owner = await lockOwner(lockPath, { inspectStartTime, pidCheckAfterMs });
+        const owner = await withLockInspection(lockPath, () => lockOwner(lockPath, { inspectStartTime, pidCheckAfterMs }));
         if (attempt >= maxAttempts) throw new Error(owner ? `Another harness writer (pid ${owner}) is writing to this run; retry when it finishes.` : 'Could not acquire the run lock; retry the command.');
         if (owner) await new Promise(wait => setTimeout(wait, intervalMs));
       }
@@ -449,13 +469,15 @@ async function withLedgerLock(directory, name, operation, { maxAttempts, interva
       // Drain it before retiring the directory or publishing a successor.
       if (renewalInFlight) await renewalInFlight;
       try {
-        if (!await removeLockMarker(lockPath, marker)) {
-          const ownMarker = await lstat(join(lockPath, marker)).catch(error => {
-            if (['ENOENT', 'ENOTDIR'].includes(error.code)) return null;
-            throw error;
-          });
-          if (ownMarker) throw new Error('Run lock release failed; its owner marker is still present.');
-        }
+        await withLockInspection(lockPath, async () => {
+          if (!await removeLockMarker(lockPath, marker)) {
+            const ownMarker = await lstat(join(lockPath, marker)).catch(error => {
+              if (['ENOENT', 'ENOTDIR'].includes(error.code)) return null;
+              throw error;
+            });
+            if (ownMarker) throw new Error('Run lock release failed; its owner marker is still present.');
+          }
+        });
       } catch (releaseError) {
         // A successful operation must not conceal a stranded live lock. Keep
         // the initial failure too when both the operation and release failed.

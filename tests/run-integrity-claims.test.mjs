@@ -68,10 +68,29 @@ test('an obsolete claim cannot prevent a new owner from releasing normally', asy
 
 test('a delayed old-generation claimant cannot move or overlap a new live owner', async t => {
   const {directory} = await fixture(t), worker = join(directory, 'late-claim.mjs');
+  const keeperSource = `
+import {withRunLock} from ${JSON.stringify(new URL('../packages/harness-core/store.js', import.meta.url).href)};
+let release,acknowledgeExit;
+const finish=new Promise(resolve=>release=resolve),exitAcknowledged=new Promise(resolve=>acknowledgeExit=resolve);
+process.on('message',message=>{
+ if(message.type==='release')release();
+ if(message.type==='exit-ack')acknowledgeExit();
+});
+const timeout=setTimeout(()=>{console.error('Keeper IPC barrier timed out.');process.exit(1);},10000);
+try{
+ await withRunLock(process.argv[2],async()=>{
+  process.send({type:'held',pid:process.pid});await finish;
+  // Wait for the observer to record our exit before allowing the next owner.
+  process.send({type:'exit'});await exitAcknowledged;
+ },{maxAttempts:1000,intervalMs:1});
+}finally{clearTimeout(timeout);process.disconnect();}
+`;
   // An isolated child schedules real filesystem operations at the publication
-  // boundary. It does not fake a successful rename or modify the implementation.
+  // boundary. Its keeper is a separate process, so local inspection queues do
+  // not suppress the old-generation race. Both use real filesystem operations.
   await writeFile(worker, `
 import assert from 'node:assert/strict';
+import {fork} from 'node:child_process';
 import fs from 'node:fs/promises';
 import {syncBuiltinESMExports} from 'node:module';
 import {createHash} from 'node:crypto';
@@ -81,10 +100,11 @@ const directory=process.argv[2],lock=join(directory,'run.lock');
 const old='999999999-11111111-1111-1111-1111-111111111111';
 const obsolete='claim-'+createHash('sha256').update(old).digest('hex');
 await fs.mkdir(lock);await fs.writeFile(join(lock,old),'');
+const keeperFile=join(directory,'keeper.mjs');await fs.writeFile(keeperFile,${JSON.stringify(keeperSource)});
 const originalWrite=fs.writeFile,originalRename=fs.rename;
-let pause,resume,published,release,entered;
+let pause,resume,published;
 const paused=new Promise(r=>pause=r),resumeOld=new Promise(r=>resume=r);
-const obsoletePublished=new Promise(r=>published=r),held=new Promise(r=>entered=r),finish=new Promise(r=>release=r);
+const obsoletePublished=new Promise(r=>published=r);
 let intercepted=false,keeperHeld=false,active=0,peak=0;
 const events=[];
 fs.writeFile=async(path,...args)=>{
@@ -105,16 +125,33 @@ const delayed=withRunLock(directory,async()=>{
 },{maxAttempts:1000,intervalMs:1});
 delayed.catch(()=>{});
 await paused;
-const keeper=withRunLock(directory,async()=>{
- keeperHeld=true;peak=Math.max(peak,++active);events.push('keeper-enter');entered();
- await finish;events.push('keeper-exit');active--;keeperHeld=false;
-},{maxAttempts:1000,intervalMs:1});
-keeper.catch(()=>{});
-await held;resume();await obsoletePublished;await delay(30);
-assert.equal(active,1);assert.equal(peak,1);
-assert.equal((await fs.readdir(lock)).filter(name=>/^\\d+-[0-9a-f-]{36}$/.test(name)).length,1);
-assert.ok((await fs.readdir(lock)).includes(obsolete));
-release();await Promise.all([keeper,delayed]);
+const keeper=fork(keeperFile,[directory],{stdio:['ignore','pipe','pipe','ipc'],execArgv:[]});
+let entered,rejected,keeperAnnounced=false,keeperOutput='';
+const held=new Promise((resolve,reject)=>{entered=resolve;rejected=reject;});
+keeper.stdout.on('data',chunk=>keeperOutput+=chunk);keeper.stderr.on('data',chunk=>keeperOutput+=chunk);
+keeper.on('message',message=>{
+ if(message.type==='held'){
+  assert.notEqual(message.pid,process.pid,'the keeper must contend from a separate process');
+  keeperAnnounced=true;keeperHeld=true;peak=Math.max(peak,++active);events.push('keeper-enter');entered();
+ }
+ if(message.type==='exit'){
+  events.push('keeper-exit');active--;keeperHeld=false;keeper.send({type:'exit-ack'});
+ }
+});
+const keeperDone=new Promise((resolve,reject)=>{
+ keeper.once('error',error=>{rejected(error);reject(error);});
+ keeper.once('exit',(code,signal)=>{
+  if(code===0&&keeperAnnounced)resolve();
+  else{const error=new Error('Keeper failed ('+code+', '+signal+'): '+keeperOutput);rejected(error);reject(error);}
+ });
+});
+keeperDone.catch(()=>{});
+try{
+ await held;resume();await obsoletePublished;await delay(30);
+ assert.equal(active,1);assert.equal(peak,1);
+ assert.equal((await fs.readdir(lock)).filter(name=>/^\\d+-[0-9a-f-]{36}$/.test(name)).length,1);
+ assert.ok((await fs.readdir(lock)).includes(obsolete));
+}finally{resume();if(keeper.connected)keeper.send({type:'release'});await Promise.all([keeperDone,delayed]);}
 assert.equal(peak,1);assert.deepEqual(events,['keeper-enter','keeper-exit','delayed-enter','delayed-exit']);
 assert.ok(!(await fs.readdir(directory)).includes('run.lock'));
 fs.writeFile=originalWrite;fs.rename=originalRename;syncBuiltinESMExports();

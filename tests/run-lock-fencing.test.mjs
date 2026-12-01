@@ -129,8 +129,26 @@ console.log(JSON.stringify({ownerCount,renewalHandleClosed}));
 });
 
 test('a claim-create EINVAL retries after its observed owner generation has retired', async t => {
+  const keeperSource = `
+import {withRunLock} from ${JSON.stringify(storeUrl)};
+let release,acknowledgeExit;
+const finish=new Promise(resolve=>release=resolve),exitAcknowledged=new Promise(resolve=>acknowledgeExit=resolve);
+process.on('message',message=>{
+ if(message.type==='release')release();
+ if(message.type==='exit-ack')acknowledgeExit();
+});
+const timeout=setTimeout(()=>{console.error('Keeper IPC barrier timed out.');process.exit(1);},10000);
+try{
+ await withRunLock(process.argv[2],async()=>{
+  process.send({type:'held',pid:process.pid});await finish;
+  // Make exit observation precede any successor entry in the other process.
+  process.send({type:'exit'});await exitAcknowledged;
+ },{maxAttempts:1000,intervalMs:1});
+}finally{clearTimeout(timeout);process.disconnect();}
+`;
   const observed = await scheduledWorker(t, 'retired-claim', `
 import assert from 'node:assert/strict';
+import {fork} from 'node:child_process';
 import fs from 'node:fs/promises';
 import {syncBuiltinESMExports} from 'node:module';
 import {createHash} from 'node:crypto';
@@ -139,10 +157,10 @@ const directory=process.argv[2],lock=join(directory,'run.lock');
 const old='999999999-11111111-1111-1111-1111-111111111111';
 const claim=join(lock,'claim-'+createHash('sha256').update(old).digest('hex'));
 await fs.mkdir(lock);await fs.writeFile(join(lock,old),'');
+const keeperFile=join(directory,'keeper.mjs');await fs.writeFile(keeperFile,${JSON.stringify(keeperSource)});
 const originalWrite=fs.writeFile,originalRead=fs.readdir;
-let pause,resume,entered,release,revalidated;
+let pause,resume,revalidated;
 const paused=new Promise(resolve=>pause=resolve),continued=new Promise(resolve=>resume=resolve);
-const held=new Promise(resolve=>entered=resolve),finish=new Promise(resolve=>release=resolve);
 const observedGeneration=new Promise(resolve=>revalidated=resolve);
 let intercepted=false,errorInjected=false,keeperHeld=false,active=0,peak=0;
 const events=[];
@@ -165,11 +183,29 @@ const delayed=withRunLock(directory,async()=>{
 },{maxAttempts:1000,intervalMs:1});
 const terminal=delayed.then(()=>({status:'fulfilled'}),error=>({status:'rejected',code:error.code}));
 await paused;
-const keeper=withRunLock(directory,async()=>{
- keeperHeld=true;peak=Math.max(peak,++active);events.push('keeper-enter');entered();
- await finish;events.push('keeper-exit');active--;keeperHeld=false;
-},{maxAttempts:1000,intervalMs:1});
-keeper.catch(()=>{});
+// The delayed claimant holds its process-local inspection queue at this point.
+// An independent process must retire the generation and publish the keeper.
+const keeper=fork(keeperFile,[directory],{stdio:['ignore','pipe','pipe','ipc'],execArgv:[]});
+let entered,rejected,keeperAnnounced=false,keeperOutput='';
+const held=new Promise((resolve,reject)=>{entered=resolve;rejected=reject;});
+keeper.stdout.on('data',chunk=>keeperOutput+=chunk);keeper.stderr.on('data',chunk=>keeperOutput+=chunk);
+keeper.on('message',message=>{
+ if(message.type==='held'){
+  assert.notEqual(message.pid,process.pid,'the keeper must contend from a separate process');
+  keeperAnnounced=true;keeperHeld=true;peak=Math.max(peak,++active);events.push('keeper-enter');entered();
+ }
+ if(message.type==='exit'){
+  events.push('keeper-exit');active--;keeperHeld=false;keeper.send({type:'exit-ack'});
+ }
+});
+const keeperDone=new Promise((resolve,reject)=>{
+ keeper.once('error',error=>{rejected(error);reject(error);});
+ keeper.once('exit',(code,signal)=>{
+  if(code===0&&keeperAnnounced)resolve();
+  else{const error=new Error('Keeper failed ('+code+', '+signal+'): '+keeperOutput);rejected(error);reject(error);}
+ });
+});
+keeperDone.catch(()=>{});
 try{
  await held;resume();
  const outcome=await Promise.race([observedGeneration.then(entries=>({status:'revalidated',entries})),terminal]);
@@ -177,7 +213,7 @@ try{
  assert.ok(!outcome.entries.includes(old));
  assert.equal(outcome.entries.filter(name=>/^\\d+-[0-9a-f-]{36}$/.test(name)).length,1);
  assert.equal(active,1);assert.equal(peak,1);
-}finally{resume();release();await Promise.all([keeper,delayed]);}
+}finally{resume();if(keeper.connected)keeper.send({type:'release'});await Promise.all([keeperDone,delayed]);}
 assert.equal(peak,1);
 assert.deepEqual(events,['keeper-enter','keeper-exit','delayed-enter','delayed-exit']);
 await assert.rejects(fs.readdir(lock),{code:'ENOENT'});
