@@ -1,0 +1,21 @@
+packages/harness-core/store.js
+  s_c3a809bd8a1ec1::t_679c425267eaff 215,278-280
+tests/run-lock-retry.test.mjs
+  s_c3a809bd8a1ec1::t_5145768512e95b 1-98
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "e198ac4a35028a8076b36e341947e05ea30ada60",
+  "prompts": {},
+  "sessions": {
+    "s_c3a809bd8a1ec1": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a1862f-3e9c-7361-a6d6-1894f0493907",
+        "model": "gpt-6.1-sol"
+      },
+      "human_author": "ShuaiMXu <49175785+ShuaiMXu@users.noreply.github.com>"
+    }
+  }
+}
