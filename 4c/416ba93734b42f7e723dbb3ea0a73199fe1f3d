@@ -1,0 +1,27 @@
+.github/workflows/checks.yml
+  s_c3a809bd8a1ec1::t_0dd9de81c6dc56 31
+tests/run-integrity-claims.test.mjs
+  s_c3a809bd8a1ec1::t_9c46438cd32bc9 71-87,89-90,93,103,105,107,128-154
+packages/harness-core/store.js
+  s_c3a809bd8a1ec1::t_6df26a284e8150 217-236,426,472-480
+tests/run-lock-inspection-queue.test.mjs
+  s_c3a809bd8a1ec1::t_dae049a292bf4f 1-95
+tests/run-lock-fencing.test.mjs
+  s_c3a809bd8a1ec1::t_ed043e2b9e8ab4 132-148,151,160,162,186-208,216
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "4c416ba93734b42f7e723dbb3ea0a73199fe1f3d",
+  "prompts": {},
+  "sessions": {
+    "s_c3a809bd8a1ec1": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a1862f-3e9c-7361-a6d6-1894f0493907",
+        "model": "gpt-6.1-sol"
+      },
+      "human_author": "ShuaiMXu <49175785+ShuaiMXu@users.noreply.github.com>"
+    }
+  }
+}
