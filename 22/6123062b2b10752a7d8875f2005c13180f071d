@@ -1,0 +1,85 @@
+tests/incremental-source.test.mjs
+  s_c3a809bd8a1ec1::t_fc7499c156bfe2 19,91-92,96-102,222
+tests/workbench.test.mjs
+  s_c3a809bd8a1ec1::t_fc7499c156bfe2 8,39-51
+tests/simple-project-review.test.mjs
+  s_c3a809bd8a1ec1::t_fc7499c156bfe2 39,41-42,47,49-50,52
+packages/harness-core/next-command.js
+  s_c3a809bd8a1ec1::t_fc7499c156bfe2 50-53,110
+apps/designer/review-journey.js
+  s_c3a809bd8a1ec1::t_fc7499c156bfe2 5-6
+packages/harness-core/primary-action.js
+  s_c3a809bd8a1ec1::t_fc7499c156bfe2 5-8,33,40-41
+packages/workbench/service.js
+  s_c3a809bd8a1ec1::t_fc7499c156bfe2 45-47,73,179,198-199,230-234,350-351,362,423-424,436-443,715-716
+tests/diagnosis-completion.test.mjs
+  s_c3a809bd8a1ec1::t_fc7499c156bfe2 1-197
+packages/harness-core/export.js
+  s_c3a809bd8a1ec1::t_fc7499c156bfe2 218-222
+tests/onboarding-provenance.test.mjs
+  s_c3a809bd8a1ec1::t_fc7499c156bfe2 10-11,122,131-139,171,200-208,210-211,215-216,218,221
+distribution/lite/package.json
+  s_c3a809bd8a1ec1::t_fc7499c156bfe2 3
+README.md
+  s_c3a809bd8a1ec1::t_fc7499c156bfe2 14,34,37,78
+.github/workflows/lite-release.yml
+  s_c3a809bd8a1ec1::t_fc7499c156bfe2 1-62
+tests/headless-start.test.mjs
+  s_c3a809bd8a1ec1::t_fc7499c156bfe2 25
+docs/lightweight.md
+  s_c3a809bd8a1ec1::t_fc7499c156bfe2 1,3,5,7,14,19
+tests/technical-evidence-browser.mjs
+  s_c3a809bd8a1ec1::t_fc7499c156bfe2 7-8,147-150,152-153,179-181
+apps/designer/review-action.js
+  s_c3a809bd8a1ec1::t_fc7499c156bfe2 12-17,30,135-145,148,154
+apps/designer/canvas/index.js
+  s_c3a809bd8a1ec1::t_fc7499c156bfe2 13,17-19,26,112
+packages/harness-core/workflow.js
+  s_c3a809bd8a1ec1::t_fc7499c156bfe2 80-84
+scripts/lite-release-utils.mjs
+  s_c3a809bd8a1ec1::t_fc7499c156bfe2 1-40
+scripts/verify-lite-cold-install.mjs
+  s_c3a809bd8a1ec1::t_fc7499c156bfe2 1-91
+scripts/harness.mjs
+  s_c3a809bd8a1ec1::t_fc7499c156bfe2 362-363
+  s_c3a809bd8a1ec1::t_45e3a5e1abef08 420-421
+apps/designer/messages.js
+  s_c3a809bd8a1ec1::t_fc7499c156bfe2 3-14
+package.json
+  s_c3a809bd8a1ec1::t_fc7499c156bfe2 3
+packages/harness-core/report.js
+  s_c3a809bd8a1ec1::t_fc7499c156bfe2 12-13,19,32,66-67,80-87,248-250,272-276
+scripts/build-lite-release.mjs
+  s_c3a809bd8a1ec1::t_fc7499c156bfe2 1-58
+tests/primary-action.test.mjs
+  s_c3a809bd8a1ec1::t_fc7499c156bfe2 33,36
+apps/designer/workflow-copy.js
+  s_c3a809bd8a1ec1::t_fc7499c156bfe2 13-14
+skills/happyhands/references/workflow.md
+  s_c3a809bd8a1ec1::t_fc7499c156bfe2 16-17
+tests/review-entry-policy.test.mjs
+  s_c3a809bd8a1ec1::t_fc7499c156bfe2 1-60
+packages/harness-core/store.js
+  s_c3a809bd8a1ec1::t_fc7499c156bfe2 505
+  s_c3a809bd8a1ec1::t_64fad04e697546 23,512-513,520-575,603
+README.zh-CN.md
+  s_c3a809bd8a1ec1::t_fc7499c156bfe2 14,34,37,78
+distribution/lite/package-lock.json
+  s_c3a809bd8a1ec1::t_b2c091581df869 3,9
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "226123062b2b10752a7d8875f2005c13180f071d",
+  "prompts": {},
+  "sessions": {
+    "s_c3a809bd8a1ec1": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a1862f-3e9c-7361-a6d6-1894f0493907",
+        "model": "gpt-6.1-sol"
+      },
+      "human_author": "ShuaiMXu <49175785+ShuaiMXu@users.noreply.github.com>"
+    }
+  }
+}
