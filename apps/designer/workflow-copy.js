@@ -10,6 +10,8 @@ export function scoreMessage(message) {
 
 const stages = {
   'needs-baseline': '采集起始界面', 'needs-diagnosis': '诊断已有证据',
+  'needs-experience-audit':'开始体验审阅', 'needs-design-decision':'记录设计决策',
+  'needs-diagnosis-report':'生成诊断报告', 'diagnosis-needs-evidence':'补齐诊断证据',
   'awaiting-confirmation': '诊断完成，可以开始修复', 'needs-plan': '准备自动修复',
   'needs-execution': '准备自动修复', 'needs-after-capture': '采集修改后的界面',
   'needs-structural-evaluation': '检查结构与可达性', 'needs-visual-qa': '独立视觉复核',

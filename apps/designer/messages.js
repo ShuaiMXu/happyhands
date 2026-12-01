@@ -1,5 +1,17 @@
 // Interface copy only; imported evidence is retained verbatim.
 export const messages = {
+"开始体验审阅":["开始体验审阅","Start experience audit"],
+"先检查原图和用户任务，再由代理记录体验审阅。查看本轮继续命令。":["先检查原图和用户任务，再由代理记录体验审阅。查看本轮继续命令。","Inspect the originals and user task, then have the agent record the experience audit. View the commands for this review."],
+"记录设计决策":["记录设计决策","Record design decision"],
+"根据已核实的问题记录方案、取舍和验证标准，再生成修改计划。":["根据已核实的问题记录方案、取舍和验证标准，再生成修改计划。","Record the approach, tradeoffs and verification criteria for the supported findings before planning changes."],
+"生成诊断报告":["生成诊断报告","Generate diagnosis report"],
+"当前诊断没有可录入的问题。生成报告，交付任务范围、结论和限制。":["当前诊断没有可录入的问题。生成报告，交付任务范围、结论和限制。","The current diagnosis has no reportable findings. Generate a report with the task scope, conclusions and limitations."],
+"补齐诊断证据":["补齐诊断证据","Complete diagnosis evidence"],
+"诊断证据仍不完整。查看限制并补充证据，再继续诊断。":["诊断证据仍不完整。查看限制并补充证据，再继续诊断。","Diagnosis evidence is incomplete. Review the limitations and gather evidence before continuing."],
+"查看诊断报告":["查看诊断报告","View diagnosis report"],
+"本轮诊断报告已交付；查看结论、范围和限制。":["本轮诊断报告已交付；查看结论、范围和限制。","The diagnosis report has been delivered. Review its conclusions, scope and limitations."],
+"本轮继续命令":["本轮继续命令","Commands for this review"],
+"将这些命令交给当前代理，或在已安装 HappyHands 的终端继续；完成后重新读取本轮记录。":["将这些命令交给当前代理，或在已安装 HappyHands 的终端继续；完成后重新读取本轮记录。","Give these commands to the current agent or continue in a terminal with HappyHands installed, then reload this review."],
 "原图问题标注": ["原图问题标注", "Annotated originals"],
 "打开标注图": ["打开标注图", "Open annotated image"],
 "标注图是原图的派生副本，不替代原始证据或人工判断。": ["标注图是原图的派生副本，不替代原始证据或人工判断。", "Annotated images are derived copies, not a replacement for original evidence or human judgment."],

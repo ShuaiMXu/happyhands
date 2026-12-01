@@ -22,7 +22,7 @@ test('lightweight start creates the first existing ledger, snapshots real projec
  const run=await loadRun(stdout.trim());assert.equal(run.manifest.experiencePolicy,'task-design-review@2');assert.equal(run.manifest.onboarding.repository.dirty,false);assert.equal(run.manifest.onboarding.config.designSources[0].path,'DESIGN.md');assert.equal(run.manifest.captures.before,null);assert.notEqual(workflowState(run.manifest).stage,'accepted');assert.equal(run.manifest.foundationInventory,null);
  assert.ok(!stdout.trim().startsWith(repo));assert.ok(!stdout.includes('/apps/designer/'));
  const explicit=join(root,'explicit-runs');const initArgs=['init','--spec',join(root,'experience.json'),'--url',`http://127.0.0.1:${server.address().port}/`];
- const overridden=await exec(process.execPath,[cli,...initArgs,'--out',explicit],{cwd:repo,env:{...process.env,HAPPYHANDS_RUNS_DIR:join(root,'unused-cache')}});assert.ok(overridden.stdout.trim().startsWith(explicit));
+ const overridden=await exec(process.execPath,[cli,...initArgs,'--out',explicit],{cwd:repo,env:{...process.env,HAPPYHANDS_RUNS_DIR:join(root,'unused-cache')}});assert.ok(overridden.stdout.trim().startsWith(explicit));assert.equal((await loadRun(overridden.stdout.trim())).manifest.experiencePolicy,'task-design-review@2');
  const source=fileURLToPath(new URL('../scripts/harness.mjs',import.meta.url));const legacy=await exec(process.execPath,[source,...initArgs],{cwd:root,env:{...process.env,PD_HARNESS_HEADLESS:'',HAPPYHANDS_RUNS_DIR:join(root,'unused-cache')}});assert.ok(legacy.stdout.trim().startsWith(join(root,'.harness','runs')),'source CLI retains its existing output location');
  assert.equal((await git('status','--porcelain')).stdout,'');
 });

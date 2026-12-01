@@ -1,0 +1,62 @@
+name: Lite package cold install
+on:
+  push:
+    branches: [main, 'release/**']
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  package:
+    name: Reproducible release package
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # The release manifest must identify the reviewed commit rather than
+          # GitHub's temporary pull-request merge commit.
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      # No workspace install: the artifact contains only its declared runtime.
+      - run: node scripts/build-lite-release.mjs --out "${{ runner.temp }}/lite-release"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: happyhands-lite-release
+          path: ${{ runner.temp }}/lite-release/*
+          if-no-files-found: error
+          retention-days: 30
+  cold-install:
+    name: Cold install (${{ matrix.os }}, Node ${{ matrix.node }})
+    needs: package
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        node: ['22', '24']
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: happyhands-lite-release
+          path: ${{ runner.temp }}/lite-artifact
+      # The verifier creates two fresh npm caches, installs this exact tgz,
+      # exercises the real Skill dependency installer, and runs the installed
+      # CLI from an unrelated consumer without any source node_modules.
+      - run: node scripts/verify-lite-cold-install.mjs --artifact-dir "${{ runner.temp }}/lite-artifact" --out "${{ runner.temp }}/lite-proof/cold-install.json"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: lite-cold-install-${{ matrix.os }}-node${{ matrix.node }}
+          path: ${{ runner.temp }}/lite-proof/*
+          if-no-files-found: error
+          retention-days: 30
