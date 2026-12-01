@@ -8,6 +8,7 @@ import {assertVisualReview} from './visual-review.js';
 import {assertCriterionFiles} from './criterion-source-evidence.js';
 import {designSystemContext} from '../skill-core/design-system.js';
 import {assertBrandAssessments} from '../skill-core/brand-review.js';
+import {assertUnchangedRegressionControls} from './unchanged-regression-control-proof.js';
 
 function context(run,review){
   const qa=review.skillId==='visual-qa-evaluator';
@@ -33,6 +34,7 @@ async function reviewManifest(run){
 }
 
 export async function bindVisualReview(run,review,path,expectedHashes={}){
+  await assertUnchangedRegressionControls(run,review);
   if(review.skillId==='visual-qa-evaluator'&&(review.reviewer?.type==='model'||review.brandAssessments))assertBrandAssessments(review,await designSystemContext(run));
   safeReviewPath({skillId:review.skillId,path});
   const bytes=await readVerificationFile(run.directory,path,1024*1024),reviewHash=verificationHash(bytes);
@@ -66,6 +68,7 @@ export async function readVisualReviewBinding(run,reference,{requireBound=false,
     if(sidecar)throw Error('Visual review binding reference is missing.');
     if(requireBound)throw Error('Visual review has no durable evidence binding; collect a fresh review.');
     const review=JSON.parse(await readVerificationFile(run.directory,reference.path,1024*1024));
+    await assertUnchangedRegressionControls(run,review);
     if(checkContext){assertVisualReview(review,await reviewManifest(run));await assertCriterionFiles(run,review);}
     if(review.skillId!==reference.skillId||review.verdict!==reference.verdict||JSON.stringify(review.reviewer)!==JSON.stringify(reference.reviewer)||review.reviewedAt!==reference.reviewedAt||(review.verificationDigest||null)!==(reference.verificationDigest||null))throw Error('Legacy visual review reference changed.');
     return {status:'legacy-unbound',review,record:null};
@@ -77,6 +80,7 @@ export async function readVisualReviewBinding(run,reference,{requireBound=false,
   const record=JSON.parse(raw),reviewBytes=await readVerificationFile(run.directory,reference.path,1024*1024);
   if(record.schemaVersion!=='0.1'||record.runId!==run.manifest.id||record.reviewPath!==reference.path||record.reviewHash!==verificationHash(reviewBytes)||!Array.isArray(record.originals)||!record.originals.length||record.originals.length>10000)throw Error('Visual review artifact changed or is not bound to this run.');
   const review=JSON.parse(reviewBytes);
+  await assertUnchangedRegressionControls(run,review);
   if(checkContext&&review.skillId==='visual-qa-evaluator'&&(review.reviewer?.type==='model'||review.brandAssessments))assertBrandAssessments(review,await designSystemContext(run));
   if(review.skillId!==reference.skillId||review.verdict!==reference.verdict||review.reviewedAt!==reference.reviewedAt||JSON.stringify(review.reviewer)!==JSON.stringify(reference.reviewer)||(review.verificationDigest||null)!==(reference.verificationDigest||null))throw Error('Visual review reference changed.');
   if(checkContext&&record.contextHash!==verificationHash(context(run,review)))throw Error('Visual review context changed; collect a fresh review.');

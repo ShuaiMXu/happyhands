@@ -27,6 +27,8 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm test:unit
+      # This focused image-loading regression uses Chrome supplied by hosted runners.
+      - run: node --test tests/image-loading-browser.mjs
       - run: pnpm regression --output regression-report.json
       - uses: actions/upload-artifact@v4
         if: always()

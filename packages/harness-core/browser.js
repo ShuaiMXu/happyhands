@@ -301,7 +301,9 @@ export async function captureDom(page) {
       missingAlt: [...document.querySelectorAll('img')].filter(item => !item.hasAttribute('alt')).map(item => item.getAttribute('src') || '').slice(0, 20),
       broken: [...document.querySelectorAll('img')].filter(item => {
         const rect = item.getBoundingClientRect(), style = getComputedStyle(item);
-        return rect.width > 0 && rect.height > 0 && style.visibility !== 'hidden' && style.display !== 'none' && (!item.complete || item.naturalWidth === 0);
+        // A deferred lazy image (or an in-flight request) has no decoded width
+        // yet. Only a completed load with no decoded image proves failure.
+        return rect.width > 0 && rect.height > 0 && style.visibility !== 'hidden' && style.display !== 'none' && item.complete && item.naturalWidth === 0;
       }).map(item => item.getAttribute('src') || 'unknown-image').slice(0, 20)
     },
     kvPairs: [...document.querySelectorAll('dl dt')].map(dt => {

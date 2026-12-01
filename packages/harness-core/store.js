@@ -16,7 +16,7 @@ import {assertCriterionFiles} from './criterion-source-evidence.js';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { execFile } from 'node:child_process';
 import { randomUUID, createHash } from 'node:crypto';
-import { lstat, mkdir, readdir, readFile, rename, rm, rmdir, unlink, writeFile, realpath } from 'node:fs/promises';
+import { lstat, mkdir, open, readdir, readFile, rename, rm, rmdir, unlink, writeFile, realpath } from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
 import { promisify } from 'node:util';
 import { assertExperienceSpec, bootstrapBrief, codexBrief, recordJudgment, approvedFoundationFrom, foundationApprovalReference, assertFoundationApproval } from '../experience-core/index.js';
@@ -132,6 +132,9 @@ export function currentLockContext(directory = null) {
 }
 
 async function assertLockFenceBeforeManifestCommit(manifestPath, lockContext) {
+  // Detect inconsistent ownership / ledger state before writing. This check is
+  // not a compare-and-swap with rename; exclusion comes from retaining every
+  // live owner's lock until its operation and pending renewal have finished.
   const markerPath = join(lockContext.lockPath, lockContext.marker);
   const rawMarker = await readFile(markerPath, 'utf8').catch(error => {
     if (['ENOENT', 'ENOTDIR'].includes(error.code)) return null;
@@ -238,6 +241,16 @@ async function removeLockMarker(lockPath, marker) {
         continue;
       }
       if (['ENOENT', 'ENOTDIR', ...LOCK_BUSY].includes(error.code)) return false;
+      if (error.code === 'EINVAL') {
+        // An exclusive-create EINVAL was observed during directory turnover.
+        // Only retry when this unique owner generation is demonstrably gone;
+        // preserve unexpected argument errors against an unchanged owner.
+        const entries = await readdir(lockPath).catch(failure => {
+          if (['ENOENT', 'ENOTDIR'].includes(failure.code)) return [];
+          throw failure;
+        });
+        if (!entries.includes(marker)) return false;
+      }
       throw error;
     }
     // A delayed contender may have created an obsolete claim in a NEW owner's
@@ -298,13 +311,16 @@ async function lockOwner(lockPath, { inspectStartTime = processStartSignature, p
       if (rawMeta === null) return 'unknown';
       const meta = parseLockMetadata(rawMeta);
       const now = Date.now();
-      const leaseExpired = Boolean(meta && Number.isFinite(meta.leaseExpiresAt) && now > meta.leaseExpiresAt);
       let pidRecycled = false;
-      if (!leaseExpired && meta?.processStartTime && (inspectStartTime !== processStartSignature || !Number.isFinite(meta.acquiredAt) || now - meta.acquiredAt >= pidCheckAfterMs)) {
+      if (meta?.processStartTime && (inspectStartTime !== processStartSignature || !Number.isFinite(meta.acquiredAt) || now - meta.acquiredAt >= pidCheckAfterMs)) {
         const observed = await inspectStartTime(pid);
         pidRecycled = isRecycledPid(meta, observed);
       }
-      if (!leaseExpired && !pidRecycled) return pid;
+      // A filesystem rename cannot atomically compare the manifest fence with
+      // ownership. A paused live writer could resume after that check and
+      // overwrite its successor, so heartbeat expiry is diagnostic only. Keep
+      // the owner exclusive until release, death, or proven PID reuse.
+      if (!pidRecycled) return pid;
     }
     if (!await removeLockMarker(lockPath, owners[0])) return 'unknown';
     return null;
@@ -357,6 +373,7 @@ async function withLedgerLock(directory, name, operation, { maxAttempts, interva
   let acquired = false;
   let lockContext = null;
   let heartbeat = null;
+  let renewalInFlight = null;
   try {
     for (let attempt = 0; ; attempt++) {
       try {
@@ -389,15 +406,28 @@ async function withLedgerLock(directory, name, operation, { maxAttempts, interva
     }
     if (Number.isFinite(leaseMs) && leaseMs >= 100) {
       const renewEvery = Math.max(40, Math.floor(leaseMs / 3));
-      heartbeat = setInterval(async () => {
-        if (!acquired || !lockContext) return;
-        try {
-          const markerFile = join(lockPath, marker);
-          const existing = parseLockMetadata(await readFile(markerFile, 'utf8'));
-          if (!existing || existing.ownerNonce !== ownerNonce) return;
-          existing.leaseExpiresAt = Date.now() + leaseMs;
-          await writeFile(markerFile, JSON.stringify(existing) + '\n', 'utf8');
-        } catch { /* Lock already released or reclaimed. */ }
+      heartbeat = setInterval(() => {
+        if (!acquired || !lockContext || renewalInFlight) return;
+        renewalInFlight = (async () => {
+          let handle;
+          try {
+            // Existing-only opens cannot recreate an obsolete marker. Write
+            // through this handle so a delayed renewal never targets a later
+            // directory generation; close it before Windows directory removal.
+            handle = await open(join(lockPath, marker), 'r+');
+            const existing = parseLockMetadata(await handle.readFile('utf8'));
+            if (!existing || existing.ownerNonce !== ownerNonce) return;
+            existing.leaseExpiresAt = Date.now() + leaseMs;
+            const contents = Buffer.from(JSON.stringify(existing) + '\n');
+            for (let offset = 0; offset < contents.length;) {
+              const { bytesWritten } = await handle.write(contents, offset, contents.length - offset, offset);
+              if (!bytesWritten) throw new Error('Could not renew the run lock heartbeat.');
+              offset += bytesWritten;
+            }
+            await handle.truncate(contents.length);
+          } catch { /* Lock already released or its marker is unavailable. */ }
+          finally { await handle?.close().catch(() => {}); }
+        })().finally(() => { renewalInFlight = null; });
       }, renewEvery);
       heartbeat.unref?.();
     }
@@ -408,6 +438,9 @@ async function withLedgerLock(directory, name, operation, { maxAttempts, interva
     if (heartbeat) clearInterval(heartbeat);
     if (acquired) {
       acquired = false;
+      // Clearing a timer does not stop an async callback already in progress.
+      // Drain it before retiring the directory or publishing a successor.
+      if (renewalInFlight) await renewalInFlight;
       await removeLockMarker(lockPath, marker).catch(() => {});
     }
   }

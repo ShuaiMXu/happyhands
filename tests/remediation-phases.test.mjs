@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { execFile } from 'node:child_process';
-import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -46,12 +46,13 @@ function makeSolidPng(width, height, [r, g, b, a = 255]) {
 
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 
-test('Phase 1.1: run.lock reclaims expired leases, detects recycled PIDs, and blocks stale fencing token overwrites', async t => {
+test('Phase 1.1: run.lock retains expired live owners, detects recycled PIDs, and advances manifest fencing tokens', async t => {
   const root = await mkdtemp(join(tmpdir(), 'hh-phase1-lock-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   const { directory } = await createRun({ spec: structuredClone(sample), url: 'http://127.0.0.1:4321/', outputRoot: root });
 
-  // 1. Stalled writer loses lease, contender commits fence 2, stalled writer wakes up and is blocked before overwriting run.json.
+  // A stale heartbeat cannot revoke a live writer: manifest rename has no
+  // conditional fencing operation, so the original holder must finish first.
   let releaseStalled, stalledEntered;
   const enteredPromise = new Promise(r => { stalledEntered = r; });
   const resumePromise = new Promise(r => { releaseStalled = r; });
@@ -65,23 +66,30 @@ test('Phase 1.1: run.lock reclaims expired leases, detects recycled PIDs, and bl
   }, { leaseMs: 30, maxAttempts: 5, intervalMs: 5 });
 
   await enteredPromise;
-  await delay(60); // Let the 30ms lease expire.
-
+  const lockDir = join(directory, 'run.lock');
+  const [marker] = await readdir(lockDir);
+  const metadata = JSON.parse(await readFile(join(lockDir, marker), 'utf8'));
+  await writeFile(join(lockDir, marker), JSON.stringify({ ...metadata, leaseExpiresAt: 1 }));
+  try {
+    await assert.rejects(withRunLock(directory, () => assert.fail('entered a live owner'), {
+      maxAttempts: 2, intervalMs: 1
+    }), /Another harness writer/);
+  } finally {
+    releaseStalled();
+    await stalledWriter;
+  }
+  const firstFence = (await loadRun(directory)).manifest.lockFence;
   await withRunLock(directory, async () => {
     const run = await loadRun(directory);
     run.manifest.url = 'http://fresh-owner.example/';
     await writeJson(join(directory, 'run.json'), run.manifest);
   }, { maxAttempts: 20, intervalMs: 5 });
 
-  releaseStalled();
-  await assert.rejects(stalledWriter, /ownership lost|fencing token/i);
-
   const afterContention = await loadRun(directory);
   assert.equal(afterContention.manifest.url, 'http://fresh-owner.example/');
-  assert.ok(afterContention.manifest.lockFence >= 1);
+  assert.equal(afterContention.manifest.lockFence, firstFence + 1);
 
   // 2. Recycled PID detection: live process PID whose OS start time is newer than acquiredAt is reclaimed.
-  const lockDir = join(directory, 'run.lock');
   await mkdir(lockDir);
   const fakeNonce = '22222222-2222-2222-2222-222222222222';
   await writeFile(join(lockDir, `${process.pid}-${fakeNonce}`), JSON.stringify({
@@ -91,7 +99,7 @@ test('Phase 1.1: run.lock reclaims expired leases, detects recycled PIDs, and bl
     processStartTime: 'epoch:1000',
     ownerNonce: fakeNonce,
     acquiredAt: 1500,
-    leaseExpiresAt: Date.now() + 60_000,
+    leaseExpiresAt: 1,
     fencingToken: 99
   }));
   const reclaimed = await withRunLock(directory, () => 'reclaimed-recycled-pid', {

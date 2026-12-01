@@ -7,6 +7,7 @@ import { wholePageReviewCoverage, missingAfterStates, captureRouteKey } from './
 import Ajv from 'ajv/dist/2020.js';
 import schema from '../../visual-review.schema.json' with { type: 'json' };
 import { captureEntries, captureOriginals, captureKey } from './capture-state.js';
+import {unchangedControlEntries} from './unchanged-regression-controls.js';
 
 const validate = new Ajv({ allErrors: true }).compile(schema);
 
@@ -92,7 +93,13 @@ export function assertVisualReview(review, manifest, {regional=false}={}) {
   }
 
   const unchangedRefs = new Set();
+  const unchangedKeys = new Set();
   for (const control of review.unchangedRegressionControls || []) {
+    if(review.skillId!=='visual-qa-evaluator')throw Error('Unchanged regression controls belong to Visual QA only.');
+    unchangedControlEntries(manifest,control);
+    const key=captureKey(control.stateId,control.configurationId);
+    if(unchangedKeys.has(key))throw Error('Unchanged regression controls must identify distinct state and configuration pairs.');
+    unchangedKeys.add(key);
     if (!available.has(control.before) || !available.has(control.after) || !control.before.startsWith('before/') || !control.after.startsWith('after/')) {
       throw new Error(`Unchanged regression control cites unavailable originals: ${control.before} / ${control.after}.`);
     }

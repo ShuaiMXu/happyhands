@@ -1,4 +1,3 @@
-import {PNG} from 'pngjs';
 import {buildGuidanceReadingPlan} from '../skill-core/guidance-reading-plan.js';
 import {defaultModelAgent} from './api-models.js';
 import {assertCriterionFiles,criterionSourceChanges} from './criterion-source-evidence.js';
@@ -21,6 +20,8 @@ import {readFile,writeFile,mkdir,realpath} from 'node:fs/promises';
 import {join,relative} from 'node:path';
 import {createHash} from 'node:crypto';
 import {captureEntries,captureKey} from './capture-state.js';
+import {scopeReviewCaptures} from './review-capture-scope.js';
+import {detectUnchangedControlPairs} from './unchanged-regression-controls.js';
 import {loadRun,runFilePath,saveVisualReview} from './store.js';
 import {wholePageReviewCoverage,pngDimensions} from './whole-page.js';
 import {assertVisualReview} from './visual-review.js';
@@ -30,30 +31,7 @@ import {reviewResponsibility,responsibilityInstructions,readResponsibilityVerdic
 import {CURRENT_VISUAL_REVIEW_PROTOCOL,prepareProtocolRetry,prepareEvidenceRetry} from './review-retry.js';
 
 
-// Resolve the confirmed scope through explicit evidence/state IDs and verified source
-// mappings, never by guessing a region from the finding title. Include both phases.
-export function scopeReviewCaptures(run) {
-  const finding=run.manifest.confirmation?.verdict==='supported'?run.spec.findings.find(item=>item.id===run.manifest.confirmation.findingId):null;
-  if(!finding)return [];
-  const evidence=run.spec.evidence.filter(item=>(finding.evidenceIds||[]).includes(item.id));
-  const states=new Set(evidence.map(item=>item.state?.toLowerCase()).filter(Boolean)),references=new Set();
-  for(const item of evidence)try{
-    const observation=JSON.parse(item.observation);
-    const value=observation?.type==='skill-evidence'?observation.value:observation;
-    if(typeof value?.state==='string')states.add(value.state.toLowerCase());
-    if(typeof value?.screenshot==='string')references.add(value.screenshot);
-    const source=observation?.value?.source||observation?.source;if(typeof source==='string')references.add(source);
-  }catch{}
-  const captures=['before','after'].flatMap(phase=>captureEntries(run.manifest.captures[phase]).map(entry=>({phase,entry})));
-  const matched=captures.filter(({entry,phase})=>states.has(entry.stateId?.toLowerCase())||states.has(captureKey(entry.stateId,entry.configurationId).toLowerCase())||states.has(entry.screenshot?.toLowerCase())||references.has(entry.screenshot));
-  const sources=new Set(matched.filter(({entry})=>entry.region?.verification==='unique-visible-selector-and-shared-source-anchor').map(({entry})=>entry.region.source?.file).filter(Boolean));
-  const related=captures.filter(({entry})=>matched.some(item=>item.entry===entry)||entry.region?.verification==='unique-visible-selector-and-shared-source-anchor'&&sources.has(entry.region.source?.file));
-  const context=entry=>{try{const url=new URL(entry.start?.url);return JSON.stringify([entry.configurationId,url.origin,url.pathname,url.search]);}catch{return null;}};
-  const scopes=related.filter(({entry})=>entry.region?.verification==='unique-visible-selector-and-shared-source-anchor'&&entry.region.selector&&context(entry)).map(({entry})=>({selector:entry.region.selector,context:context(entry)}));
-  const scoped=captures.filter(({entry})=>scopes.some(scope=>scope.context===context(entry)&&(entry.actions||[]).some(action=>action.scope===scope.selector)));
-  const keys=new Set([...related,...scoped].map(({entry})=>JSON.stringify([entry.stateId,entry.configurationId])));
-  return captures.filter(({entry})=>keys.has(JSON.stringify([entry.stateId,entry.configurationId])));
-}
+export {scopeReviewCaptures} from './review-capture-scope.js';
 
 // Every regional session sees the same confirmed-task originals. Local frames
 // remain intact; exceeding the budget requires a complete external handoff.
@@ -175,7 +153,7 @@ async function reviewBatch(directory, run, {cwd,signal,generate,language='zh',pu
   const result=JSON.parse(bytes.toString('utf8'));
   const verdict=readResponsibilityVerdict(result,context.reviewResponsibility);
   assertBrandAssessments(result,context.designSystem);
-  const review={schemaVersion:'0.1',skillId:'visual-qa-evaluator',reviewer:{type:'model',name:(modelIdentity.adapter==='codex-exec'?'Codex':modelIdentity.adapter)+' independent visual review',version:`${CURRENT_VISUAL_REVIEW_PROTOCOL}; role-contract@1; design=${design.metadata.bundleHash}; rubric=${designLanguageRubric.version}; sha256=${rubricHash}`},reviewedAt:batchRecord?.generatedAt||new Date().toISOString(),verdict,screenshotRefs:result.screenshotRefs,findings:result.findings,rationale:result.rationale,limitations:result.limitations,attachmentRefs:annotations.map(item=>item.id),...(verificationRecords.length?{verificationDigest:run.manifest.verificationEvidence.digest,verificationRefs:result.verificationRefs}:{}),...(persist&&run.retryAttempt?{attempt:run.retryAttempt}:{}),...(result.findingResolutions?{findingResolutions:result.findingResolutions}:{})};
+  const review={schemaVersion:'0.1',skillId:'visual-qa-evaluator',reviewer:{type:'model',name:(modelIdentity.adapter==='codex-exec'?'Codex':modelIdentity.adapter)+' independent visual review',version:`${CURRENT_VISUAL_REVIEW_PROTOCOL}; role-contract@1; design=${design.metadata.bundleHash}; rubric=${designLanguageRubric.version}; sha256=${rubricHash}`},reviewedAt:batchRecord?.generatedAt||new Date().toISOString(),verdict,screenshotRefs:result.screenshotRefs,findings:result.findings,rationale:result.rationale,limitations:result.limitations,attachmentRefs:annotations.map(item=>item.id),...(verificationRecords.length?{verificationDigest:run.manifest.verificationEvidence.digest,verificationRefs:result.verificationRefs}:{}),...(run.retryAttempt?{attempt:run.retryAttempt}:{}),...(result.findingResolutions?{findingResolutions:result.findingResolutions}:{})};
   if(incrementalCapture&&Array.isArray(review.limitations))review.limitations.push('Incremental review only: excluded states remain unreviewed: '+incrementalCapture.selection.excludedStateIds.join(', '));
   if(context.experience)review.experienceAssessments=result.experienceAssessments;
   if(purpose!=='regional-batch'&&result.designComparison)review.designComparison=result.designComparison;
@@ -216,56 +194,6 @@ export function visualReviewBatches(manifest) {
   }
   if(count)batches.push(current);
   return batches;
-}
-
-function imagesArePixelIdentical(bytesA, shaA, bytesB, shaB) {
-  if (shaA && shaA === shaB) return true;
-  try {
-    const a = PNG.sync.read(bytesA);
-    const b = PNG.sync.read(bytesB);
-    return a.width === b.width && a.height === b.height && a.data.equals(b.data);
-  } catch {
-    return false;
-  }
-}
-
-async function detectUnchangedControlPairs(directory, run, inputHashes, taskScope) {
-  const scopeKeys = new Set(taskScope.map(({ entry }) => captureKey(entry.stateId, entry.configurationId)));
-  const beforeMap = new Map(
-    captureEntries(run.manifest.captures.before)
-      .filter(entry => entry.screenshot && entry.reached !== false && (entry.captureMode || 'viewport') === 'viewport')
-      .map(entry => [captureKey(entry.stateId, entry.configurationId), entry])
-  );
-  const controls = [];
-  for (const afterEntry of captureEntries(run.manifest.captures.after)) {
-    if (!afterEntry.screenshot || afterEntry.reached === false || (afterEntry.captureMode || 'viewport') !== 'viewport') continue;
-    const key = captureKey(afterEntry.stateId, afterEntry.configurationId);
-    if (scopeKeys.has(key)) continue;
-    const beforeEntry = beforeMap.get(key);
-    if (!beforeEntry) continue;
-    if (JSON.stringify(beforeEntry.dom || null) !== JSON.stringify(afterEntry.dom || null)) continue;
-    const shaBefore = inputHashes[beforeEntry.screenshot];
-    const shaAfter = inputHashes[afterEntry.screenshot];
-    let identical = Boolean(shaBefore && shaBefore === shaAfter);
-    if (!identical) {
-      const [bytesA, bytesB] = await Promise.all([
-        readVerificationFile(directory, beforeEntry.screenshot, 24 * 1024 * 1024),
-        readVerificationFile(directory, afterEntry.screenshot, 24 * 1024 * 1024)
-      ]);
-      identical = imagesArePixelIdentical(bytesA, shaBefore, bytesB, shaAfter);
-    }
-    if (identical) {
-      controls.push({
-        key,
-        stateId: beforeEntry.stateId,
-        configurationId: beforeEntry.configurationId,
-        before: beforeEntry.screenshot,
-        after: afterEntry.screenshot,
-        sha256: shaAfter
-      });
-    }
-  }
-  return controls;
 }
 
 async function runVisionTransportProbe(directory, options, probePath, probeHash) {
@@ -396,7 +324,7 @@ export async function runAiVisualReview(directory, options) {
   run.counterCaptures=['before','after'].flatMap(phase=>captureEntries(run.manifest.captures[phase]).filter(entry=>counterSources.has(entry.screenshot)).map(entry=>({phase,entry})));
   const taskScope=[...scopeReviewCaptures(run),...(run.counterCaptures||[])];
   const unchangedCandidates=(run.manifest.captures.before&&run.manifest.captures.after)
-    ? await detectUnchangedControlPairs(directory,run,inputHashes,taskScope)
+    ? detectUnchangedControlPairs(run,inputHashes,taskScope)
     : [];
   const totalViewportStates=captureEntries(run.manifest.captures.after).filter(entry=>entry.screenshot).length;
   const activeUnchanged=options.prescreenUnchanged&&unchangedCandidates.length>0&&unchangedCandidates.length<totalViewportStates?unchangedCandidates:[];
