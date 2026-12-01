@@ -377,6 +377,7 @@ async function withLedgerLock(directory, name, operation, { maxAttempts, interva
   let lockContext = null;
   let heartbeat = null;
   let renewalInFlight = null;
+  let operationFailure = null;
   try {
     for (let attempt = 0; ; attempt++) {
       try {
@@ -437,6 +438,9 @@ async function withLedgerLock(directory, name, operation, { maxAttempts, interva
     return name === LOCK_FILE
       ? await activeRunLocks.run(lockContext, operation)
       : await operation();
+  } catch (error) {
+    operationFailure = {error};
+    throw error;
   } finally {
     if (heartbeat) clearInterval(heartbeat);
     if (acquired) {
@@ -444,7 +448,21 @@ async function withLedgerLock(directory, name, operation, { maxAttempts, interva
       // Clearing a timer does not stop an async callback already in progress.
       // Drain it before retiring the directory or publishing a successor.
       if (renewalInFlight) await renewalInFlight;
-      await removeLockMarker(lockPath, marker).catch(() => {});
+      try {
+        if (!await removeLockMarker(lockPath, marker)) {
+          const ownMarker = await lstat(join(lockPath, marker)).catch(error => {
+            if (['ENOENT', 'ENOTDIR'].includes(error.code)) return null;
+            throw error;
+          });
+          if (ownMarker) throw new Error('Run lock release failed; its owner marker is still present.');
+        }
+      } catch (releaseError) {
+        // A successful operation must not conceal a stranded live lock. Keep
+        // the initial failure too when both the operation and release failed.
+        if (operationFailure) throw new AggregateError([operationFailure.error, releaseError],
+          'Run operation failed and its lock could not be released.', {cause: operationFailure.error});
+        throw releaseError;
+      }
     }
   }
 }
