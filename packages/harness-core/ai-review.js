@@ -3,7 +3,7 @@ import {defaultModelAgent} from './api-models.js';
 import {assertCriterionFiles,criterionSourceChanges} from './criterion-source-evidence.js';
 import {CURRENT_EXPERIENCE_POLICY} from './experience-contract.js';
 import {reviewBatchKey} from './review-batch-key.js';
-import {reserveReviewCall,settleReviewCall,reviewUsageCollector,reviewCostReport,assertCostPolicy} from './review-costs.js';
+import {reserveReviewCall,settleReviewCall,reviewUsageCollector,reviewCostReport,assertCostPolicy,estimateImageInputTokens,estimateTextTokens} from './review-costs.js';
 import {readReviewBatch,saveReviewBatch} from './review-batch-cache.js';
 import {pageStructurePrompt,aggregateStructureReviews} from './page-structure-review.js';
 import {confirmedRepairImpact,experienceFor,experienceGuidanceProfile,EXPERIENCE_INSTRUCTIONS} from './experience-orchestration.js';
@@ -20,6 +20,8 @@ import {readFile,writeFile,mkdir,realpath} from 'node:fs/promises';
 import {join,relative} from 'node:path';
 import {createHash} from 'node:crypto';
 import {captureEntries,captureKey} from './capture-state.js';
+import {scopeReviewCaptures} from './review-capture-scope.js';
+import {detectUnchangedControlPairs} from './unchanged-regression-controls.js';
 import {loadRun,runFilePath,saveVisualReview} from './store.js';
 import {wholePageReviewCoverage,pngDimensions} from './whole-page.js';
 import {assertVisualReview} from './visual-review.js';
@@ -29,30 +31,7 @@ import {reviewResponsibility,responsibilityInstructions,readResponsibilityVerdic
 import {CURRENT_VISUAL_REVIEW_PROTOCOL,prepareProtocolRetry,prepareEvidenceRetry} from './review-retry.js';
 
 
-// Resolve the confirmed scope through explicit evidence/state IDs and verified source
-// mappings, never by guessing a region from the finding title. Include both phases.
-export function scopeReviewCaptures(run) {
-  const finding=run.manifest.confirmation?.verdict==='supported'?run.spec.findings.find(item=>item.id===run.manifest.confirmation.findingId):null;
-  if(!finding)return [];
-  const evidence=run.spec.evidence.filter(item=>(finding.evidenceIds||[]).includes(item.id));
-  const states=new Set(evidence.map(item=>item.state?.toLowerCase()).filter(Boolean)),references=new Set();
-  for(const item of evidence)try{
-    const observation=JSON.parse(item.observation);
-    const value=observation?.type==='skill-evidence'?observation.value:observation;
-    if(typeof value?.state==='string')states.add(value.state.toLowerCase());
-    if(typeof value?.screenshot==='string')references.add(value.screenshot);
-    const source=observation?.value?.source||observation?.source;if(typeof source==='string')references.add(source);
-  }catch{}
-  const captures=['before','after'].flatMap(phase=>captureEntries(run.manifest.captures[phase]).map(entry=>({phase,entry})));
-  const matched=captures.filter(({entry,phase})=>states.has(entry.stateId?.toLowerCase())||states.has(captureKey(entry.stateId,entry.configurationId).toLowerCase())||states.has(entry.screenshot?.toLowerCase())||references.has(entry.screenshot));
-  const sources=new Set(matched.filter(({entry})=>entry.region?.verification==='unique-visible-selector-and-shared-source-anchor').map(({entry})=>entry.region.source?.file).filter(Boolean));
-  const related=captures.filter(({entry})=>matched.some(item=>item.entry===entry)||entry.region?.verification==='unique-visible-selector-and-shared-source-anchor'&&sources.has(entry.region.source?.file));
-  const context=entry=>{try{const url=new URL(entry.start?.url);return JSON.stringify([entry.configurationId,url.origin,url.pathname,url.search]);}catch{return null;}};
-  const scopes=related.filter(({entry})=>entry.region?.verification==='unique-visible-selector-and-shared-source-anchor'&&entry.region.selector&&context(entry)).map(({entry})=>({selector:entry.region.selector,context:context(entry)}));
-  const scoped=captures.filter(({entry})=>scopes.some(scope=>scope.context===context(entry)&&(entry.actions||[]).some(action=>action.scope===scope.selector)));
-  const keys=new Set([...related,...scoped].map(({entry})=>JSON.stringify([entry.stateId,entry.configurationId])));
-  return captures.filter(({entry})=>keys.has(JSON.stringify([entry.stateId,entry.configurationId])));
-}
+export {scopeReviewCaptures} from './review-capture-scope.js';
 
 // Every regional session sees the same confirmed-task originals. Local frames
 // remain intact; exceeding the budget requires a complete external handoff.
@@ -70,7 +49,7 @@ async function reviewBatch(directory, run, {cwd,signal,generate,language='zh',pu
   const screenshots=['before','after'].flatMap(phase=>captureEntries(run.manifest.captures[phase]).filter(entry=>entry.screenshot).map(entry=>entry.screenshot));
   if(!screenshots.length || screenshots.length>24)throw new Error('AI review supports 1–24 screenshots; use an independent external review for larger runs.');
   const hash=bytes=>createHash('sha256').update(bytes).digest('hex'),screenshotHashes={};
-  const args=['exec','-C',cwd,'--skip-git-repo-check','--ephemeral','-s','read-only','--json','-o',join(cwd,'review-result.json')];
+  const args=['exec','-C',cwd,'--skip-git-repo-check','--ephemeral','-s','read-only','-c','project_doc_max_bytes=0','--json','-o',join(cwd,'review-result.json')];
   const evidence=[];
   for(const ref of screenshots){
     if(!/^(before|after)\/[a-z0-9][a-z0-9_-]*\.png$/.test(ref))throw new Error('Unsafe screenshot reference');
@@ -161,6 +140,7 @@ async function reviewBatch(directory, run, {cwd,signal,generate,language='zh',pu
     }
     catch(error){failure=error;throw error;}
     finally{const measured=usage.finish();await writeFile(join(cwd,'agent-events.jsonl'),events);await settleReviewCall(directory,callId,{usage:measured,outcome:failure?(measured?'failed':'uncertain'):'completed',error:failure?String(failure.message).slice(0,2000):null});}
+    if(usage.hasBase64TextLeak())throw Error('Visual review event stream contained base64-encoded PNG bytes in plain text; aborting to prevent image-in-text token inflation. Verify adapter image flag.');
   }
   signal.throwIfAborted();
   if(JSON.stringify(context.selectedDesignSources)!==JSON.stringify(await designSourceContext(await loadRun(directory))))throw Error('Selected design sources changed during AI review.');
@@ -173,7 +153,7 @@ async function reviewBatch(directory, run, {cwd,signal,generate,language='zh',pu
   const result=JSON.parse(bytes.toString('utf8'));
   const verdict=readResponsibilityVerdict(result,context.reviewResponsibility);
   assertBrandAssessments(result,context.designSystem);
-  const review={schemaVersion:'0.1',skillId:'visual-qa-evaluator',reviewer:{type:'model',name:(modelIdentity.adapter==='codex-exec'?'Codex':modelIdentity.adapter)+' independent visual review',version:`${CURRENT_VISUAL_REVIEW_PROTOCOL}; role-contract@1; design=${design.metadata.bundleHash}; rubric=${designLanguageRubric.version}; sha256=${rubricHash}`},reviewedAt:batchRecord?.generatedAt||new Date().toISOString(),verdict,screenshotRefs:result.screenshotRefs,findings:result.findings,rationale:result.rationale,limitations:result.limitations,attachmentRefs:annotations.map(item=>item.id),...(verificationRecords.length?{verificationDigest:run.manifest.verificationEvidence.digest,verificationRefs:result.verificationRefs}:{}),...(persist&&run.retryAttempt?{attempt:run.retryAttempt}:{}),...(result.findingResolutions?{findingResolutions:result.findingResolutions}:{})};
+  const review={schemaVersion:'0.1',skillId:'visual-qa-evaluator',reviewer:{type:'model',name:(modelIdentity.adapter==='codex-exec'?'Codex':modelIdentity.adapter)+' independent visual review',version:`${CURRENT_VISUAL_REVIEW_PROTOCOL}; role-contract@1; design=${design.metadata.bundleHash}; rubric=${designLanguageRubric.version}; sha256=${rubricHash}`},reviewedAt:batchRecord?.generatedAt||new Date().toISOString(),verdict,screenshotRefs:result.screenshotRefs,findings:result.findings,rationale:result.rationale,limitations:result.limitations,attachmentRefs:annotations.map(item=>item.id),...(verificationRecords.length?{verificationDigest:run.manifest.verificationEvidence.digest,verificationRefs:result.verificationRefs}:{}),...(run.retryAttempt?{attempt:run.retryAttempt}:{}),...(result.findingResolutions?{findingResolutions:result.findingResolutions}:{})};
   if(incrementalCapture&&Array.isArray(review.limitations))review.limitations.push('Incremental review only: excluded states remain unreviewed: '+incrementalCapture.selection.excludedStateIds.join(', '));
   if(context.experience)review.experienceAssessments=result.experienceAssessments;
   if(purpose!=='regional-batch'&&result.designComparison)review.designComparison=result.designComparison;
@@ -216,21 +196,104 @@ export function visualReviewBatches(manifest) {
   return batches;
 }
 
-async function saveNativeReviewPlan(directory,options,{regionalCalls,crossCalls}){
+async function runVisionTransportProbe(directory, options, probePath, probeHash) {
+  const probeDir = join(options.cwd, 'vision-probe');
+  await mkdir(probeDir, { recursive: true });
+  const subDir = probePath.split('/')[0];
+  await mkdir(join(probeDir, subDir), { recursive: true });
+  const bytes = await readVerificationFile(directory, probePath, 24 * 1024 * 1024);
+  const dims = pngDimensions(bytes);
+  const localImg = join(probeDir, probePath);
+  await writeFile(localImg, bytes);
+  const resultPath = join(probeDir, 'probe-result.json');
+  const args = ['exec', '-C', probeDir, '--skip-git-repo-check', '--ephemeral', '-s', 'read-only', '-c', 'project_doc_max_bytes=0', '--json', '-o', resultPath, '-i', localImg, '--', '-'];
+  const prompt = `Vision transport preflight probe. Inspect the single attached PNG image (${probePath}) using native vision input (never paste or encode image bytes as text). Reply ONLY with JSON: {"inspected":true,"reference":${JSON.stringify(probePath)},"width":${dims.width},"height":${dims.height}}\n`;
+  const probeKey = createHash('sha256').update(JSON.stringify({ kind: 'vision-probe@1', probePath, probeHash, modelIdentity: options.modelIdentity || null })).digest('hex');
+  const command = process.env.WORKBENCH_CODEX || 'codex';
+  const invoke = options.generate.prepare ? await options.generate.prepare(command, args) : launchOpts => options.generate(command, args, launchOpts);
+  const callId = await reserveReviewCall(directory, { key: probeKey, stage: 'review:vision-probe', policy: options.costPolicy, modelIdentity: options.modelIdentity || null, retryReason: options.retryReason });
+  const usage = reviewUsageCollector();
+  let events = '', failure = null;
+  try {
+    await invoke({
+      cwd: probeDir,
+      input: prompt,
+      signal: options.signal,
+      onOutput: (chunk, stream) => {
+        if (stream !== 'stderr') usage.push(chunk);
+        events = (events + chunk).slice(-1024 * 1024);
+      }
+    });
+  } catch (error) {
+    failure = error;
+    throw error;
+  } finally {
+    const measured = usage.finish();
+    await writeFile(join(probeDir, 'probe-events.jsonl'), events);
+    await settleReviewCall(directory, callId, { usage: measured, outcome: failure ? (measured ? 'failed' : 'uncertain') : 'completed', error: failure ? String(failure.message).slice(0, 2000) : null });
+  }
+  if (usage.hasBase64TextLeak()) {
+    throw Error('Vision probe detected base64-encoded PNG bytes in plain text output; fix the image input adapter before running full visual review.');
+  }
+  const parsed = JSON.parse(await readFile(resultPath, 'utf8'));
+  if (!parsed || parsed.inspected !== true || parsed.reference !== probePath) {
+    throw Error('Vision probe did not confirm inspection of the attached image.');
+  }
+  return { status: 'vision-probe-passed', probedOriginal: probePath, sha256: probeHash, dimensions: dims, callId, usage: usage.finish() };
+}
+
+async function saveNativeReviewPlan(directory,options,{regionalCalls,crossCalls,unchangedCandidates=[]}){
  await mkdir(options.cwd,{recursive:true});
  const visualInput=await options.generate?.visualCapability?.(undefined,options.cwd) || {status:'unassessed',model:null,source:'direct-launcher'};
- const plan={version:'native-review-preflight@1',requestedCostPolicy:options.costPolicy||null,potentialModelCalls:regionalCalls+crossCalls,regionalCalls,crossCalls,originals:Object.keys(options.plannedInputs.hashes).map(path=>({path,sha256:options.plannedInputs.hashes[path]})),resumeEnabled:!!options.resumeIdentity,costs:await reviewCostReport(directory),visualInput,visual:'not-reviewed',assurance:'Original PNG files checked locally. Adapter capability records configured image-input support. Actual delivery and inspection require an independent review.',limitations:['Potential calls are an upper bound before valid batch recovery.','No token prediction or external adapter delivery is certified.']};
+ const dims=options.plannedInputs.dimensions||{};
+ const originals=Object.keys(options.plannedInputs.hashes).map(path=>{
+  const d=dims[path]||{width:0,height:0};
+  const tok=d.width&&d.height?estimateImageInputTokens(d):null;
+  return {path,sha256:options.plannedInputs.hashes[path],...(d.width?{width:d.width,height:d.height,estimatedTokens:tok.estimated}:{})};
+ });
+ const imageLow=Object.values(dims).reduce((sum,d)=>sum+(d.width?estimateImageInputTokens(d).low:0),0);
+ const imageHigh=Object.values(dims).reduce((sum,d)=>sum+(d.width?estimateImageInputTokens(d).high:0),0);
+ const totalCalls=regionalCalls+crossCalls;
+ const contextTokens=estimateTextTokens(64*1024)*Math.max(1,totalCalls);
+ const plan={
+  version:'native-review-preflight@1',
+  requestedCostPolicy:options.costPolicy||null,
+  potentialModelCalls:totalCalls,
+  regionalCalls,
+  crossCalls,
+  originals,
+  estimatedInputTokens:{
+   images:{low:imageLow,high:imageHigh,estimated:Math.round((imageLow+imageHigh)/2)},
+   contextAndMethodsEstimate:contextTokens,
+   totalFirstPass:{low:imageLow+contextTokens,high:imageHigh+contextTokens,estimated:Math.round((imageLow+imageHigh)/2)+contextTokens},
+   note:'Resolution-based tile/pixel estimate; actual provider tokenization and prompt caching vary.'
+  },
+  prescreenSummary:{
+   identicalControlPairs:unchangedCandidates.length,
+   prescreenActive:Boolean(options.prescreenUnchanged)
+  },
+  resumeEnabled:!!options.resumeIdentity,
+  costs:await reviewCostReport(directory),
+  visualInput,
+  visual:'not-reviewed',
+  assurance:'Original PNG files checked locally. Adapter capability records configured image-input support. Actual delivery and inspection require an independent review.',
+  limitations:['Potential calls are an upper bound before valid batch recovery.','Token figures are resolution/byte estimates; use --probe-vision true to verify live single-image channel delivery before large runs.']
+ };
  await writeFile(join(options.cwd,'native-review-plan.json'),JSON.stringify(plan,null,2));return plan;
 }
 
 function assertGoalBoundCallCeiling(run,options,plan){
- if(run.manifest.experiencePolicy===CURRENT_EXPERIENCE_POLICY&&!options.preflightOnly&&options.maxModelCalls===undefined&&options.costPolicy?.maxCalls===undefined&&plan.costs.policy.maxCalls===undefined)throw Error('A goal-bound review requires an explicit call ceiling: configure review-budget or --max-model-calls before invoking models. The prepared plan is retained.');
+ if(run.manifest.experiencePolicy===CURRENT_EXPERIENCE_POLICY&&!options.preflightOnly&&!options.probeVision&&options.maxModelCalls===undefined&&options.costPolicy?.maxCalls===undefined&&plan.costs.policy.maxCalls===undefined)throw Error('A goal-bound review requires an explicit call ceiling: configure review-budget or --max-model-calls before invoking models. The prepared plan is retained.');
 }
 
 export async function runAiVisualReview(directory, options) {
   if(options.costPolicy!==undefined)assertCostPolicy(options.costPolicy);
   options={...options,invocationBudget:{limit:options.maxModelCalls,started:0}};
   const run=await loadRun(directory);
+  if(!options.preflightOnly&&run.manifest.evaluation?.l1ShortCircuit?.blocked&&!options.allowL1Regressions){
+    const details=run.manifest.evaluation.l1ShortCircuit.regressions.map(item=>`${item.view} (${item.kind}: ${item.detail})`).join('; ');
+    throw new Error(`L1 deterministic evaluation short-circuited visual review due to newly introduced runtime/image regressions: ${details}. Fix these in the worktree first.`);
+  }
   run.projectMemory=await projectMemoryForReview(run);
   if(['before','after'].some(phase=>captureEntries(run.manifest.captures[phase]).some(entry=>entry.pageSurfaces||entry.interactionParts?.length)))throw Error('Composite page surfaces require a complete independent review handoff; do not drop its originals to fit image batches.');
   const verification=await readVerificationEvidence(directory,run.manifest);
@@ -246,32 +309,61 @@ export async function runAiVisualReview(directory, options) {
     run.retryAttempt=await prepareProtocolRetry(run,active,{reason:options.retry?.reason||'Explicit workbench re-review request after protocol upgrade.',optional:!options.retry});
     if(run.retryAttempt)run.previousReview=(await readVisualReviewBinding(run,active,{requireBound:true})).review;
   }
-  if(active&&!run.retryAttempt){const cached=(await readVisualReviewBinding(await loadRun(directory),active)).review;if(!options.preflightOnly)return cached;}
-  const inputHashes={};
-  for(const phase of ['before','after'])for(const entry of captureEntries(run.manifest.captures[phase]))if(entry.screenshot){const bytes=await readVerificationFile(directory,entry.screenshot,24*1024*1024);pngDimensions(bytes);inputHashes[entry.screenshot]=createHash('sha256').update(bytes).digest('hex');}
-  for(const record of verification.records)for(const image of record.images){const bytes=await readVerificationFile(directory,image.path,12*1024*1024);pngDimensions(bytes);inputHashes[image.path]=image.sha256;}
-  options.plannedInputs={hashes:inputHashes,spec:run.spec,captures:run.manifest.captures,confirmation:run.manifest.confirmation,plan:run.manifest.plan,evaluation:run.manifest.evaluation,experienceAudit:run.manifest.experienceAudit,designDecision:run.manifest.designDecision,foundationApproval:run.manifest.foundationApproval,verificationDigest:verification.digest,attachments:run.manifest.reviewAttachments||[]};
-  const batches=visualReviewBatches(run.manifest);
+  if(active&&!run.retryAttempt){const cached=(await readVisualReviewBinding(await loadRun(directory),active)).review;if(!options.preflightOnly&&!options.probeVision)return cached;}
+  const inputHashes={},inputDimensions={};
+  for(const phase of ['before','after'])for(const entry of captureEntries(run.manifest.captures[phase]))if(entry.screenshot){const bytes=await readVerificationFile(directory,entry.screenshot,24*1024*1024);inputDimensions[entry.screenshot]=pngDimensions(bytes);inputHashes[entry.screenshot]=createHash('sha256').update(bytes).digest('hex');}
+  for(const record of verification.records)for(const image of record.images){const bytes=await readVerificationFile(directory,image.path,12*1024*1024);inputDimensions[image.path]=pngDimensions(bytes);inputHashes[image.path]=image.sha256;}
+  options.plannedInputs={hashes:inputHashes,dimensions:inputDimensions,spec:run.spec,captures:run.manifest.captures,confirmation:run.manifest.confirmation,plan:run.manifest.plan,evaluation:run.manifest.evaluation,experienceAudit:run.manifest.experienceAudit,designDecision:run.manifest.designDecision,foundationApproval:run.manifest.foundationApproval,verificationDigest:verification.digest,attachments:run.manifest.reviewAttachments||[]};
+  if(options.probeVision){
+    const firstOriginal=Object.keys(inputHashes)[0];
+    if(!firstOriginal)throw Error('Vision probe requires at least one captured original screenshot.');
+    assertReviewCallBudget(options.maxModelCalls,1);
+    return runVisionTransportProbe(directory,options,firstOriginal,inputHashes[firstOriginal]);
+  }
   const counterSources=new Set((run.manifest.reviewAttachments||[]).filter(item=>run.retryAttempt?.evidenceIds?.includes(item.id)).map(item=>item.screenshot));
   run.counterCaptures=['before','after'].flatMap(phase=>captureEntries(run.manifest.captures[phase]).filter(entry=>counterSources.has(entry.screenshot)).map(entry=>({phase,entry})));
-  const hasOverview=['before','after'].some(phase=>captureEntries(run.manifest.captures[phase]).some(entry=>entry.captureMode==='full-page'));
+  const taskScope=[...scopeReviewCaptures(run),...(run.counterCaptures||[])];
+  const unchangedCandidates=(run.manifest.captures.before&&run.manifest.captures.after)
+    ? detectUnchangedControlPairs(run,inputHashes,taskScope)
+    : [];
+  const totalViewportStates=captureEntries(run.manifest.captures.after).filter(entry=>entry.screenshot).length;
+  const activeUnchanged=options.prescreenUnchanged&&unchangedCandidates.length>0&&unchangedCandidates.length<totalViewportStates?unchangedCandidates:[];
+  const skippedKeys=new Set(activeUnchanged.map(item=>item.key));
+  const effectiveManifest=skippedKeys.size?{
+    ...run.manifest,
+    captures:{
+      before:run.manifest.captures.before?{states:captureEntries(run.manifest.captures.before).filter(entry=>!skippedKeys.has(captureKey(entry.stateId,entry.configurationId)))}:null,
+      after:run.manifest.captures.after?{states:captureEntries(run.manifest.captures.after).filter(entry=>!skippedKeys.has(captureKey(entry.stateId,entry.configurationId)))}:null
+    }
+  }:run.manifest;
+  const batches=visualReviewBatches(effectiveManifest);
+  const hasOverview=['before','after'].some(phase=>captureEntries(effectiveManifest.captures[phase]).some(entry=>entry.captureMode==='full-page'));
   // Keep the existing small scoped-review contract: separating presentation
   // stages must not introduce a new whole-page requirement for legacy runs.
   const originalCount=batches.reduce((count,batch)=>count+[...batch.before,...batch.after].filter(entry=>entry.screenshot).length,0);
+  const unchangedRecords=activeUnchanged.map(({stateId,configurationId,before,after,sha256})=>({
+    stateId,configurationId,before,after,sha256,role:'pixel-and-dom-identical-regression-control-not-an-improvement'
+  }));
   if(originalCount<=12&&!hasOverview){
-    const captures=Object.fromEntries(['before','after'].map(phase=>[phase,run.manifest.captures[phase]?{states:batches.flatMap(batch=>batch[phase])}:null]));
+    const captures=Object.fromEntries(['before','after'].map(phase=>[phase,effectiveManifest.captures[phase]?{states:batches.flatMap(batch=>batch[phase])}:null]));
     const reviewStage=batches.length>1?'normal-layout-then-interaction':batches[0]?.reviewStage;
     if(!active||run.retryAttempt)assertReviewCallBudget(options.maxModelCalls,options.resumeIdentity?0:1);
-    const preflight=await saveNativeReviewPlan(directory,options,{regionalCalls:1,crossCalls:0});assertGoalBoundCallCeiling(run,options,preflight);if(options.preflightOnly)return {status:'preflight-only',plan:preflight};
-    return reviewBatch(directory,{...run,manifest:{...run.manifest,captures}},{...options,reviewStage,plannedManifest:run.manifest});
+    const preflight=await saveNativeReviewPlan(directory,options,{regionalCalls:1,crossCalls:0,unchangedCandidates});assertGoalBoundCallCeiling(run,options,preflight);if(options.preflightOnly)return {status:'preflight-only',plan:preflight};
+    if(!unchangedRecords.length){
+      return reviewBatch(directory,{...run,manifest:{...run.manifest,captures}},{...options,reviewStage,plannedManifest:run.manifest});
+    }
+    const single=await reviewBatch(directory,{...run,manifest:{...run.manifest,captures}},{...options,reviewStage,plannedManifest:effectiveManifest},false);
+    single.unchangedRegressionControls=unchangedRecords;
+    single.limitations=[...single.limitations,`Pixel-identical pre-screened regression controls (${unchangedRecords.length} pair(s)) retained with SHA-256 bindings and not counted as improvements.`];
+    assertVisualReview(single,run.manifest);
+    await saveVisualReview(directory,single,{screenshotHashes:inputHashes});
+    return single;
   }
   if(!run.manifest.captures.after || !run.manifest.evaluation)throw new Error('Capture and evaluate the changed interface before AI review.');
-  const reviews=[],hashes={},taskScope=[...scopeReviewCaptures(run),...(run.counterCaptures||[])];
+  const reviews=[],hashes={...inputHashes};
   const assignedBatches=batches.map(batch=>regionalTaskCaptures(batch,taskScope));
-  const hash=bytes=>createHash('sha256').update(bytes).digest('hex');
-  for(const phase of ['before','after'])for(const entry of captureEntries(run.manifest.captures[phase]))if(entry.screenshot)hashes[entry.screenshot]=hash(await readFile(runFilePath(directory,entry.screenshot)));
-  const whole=wholePageReviewCoverage(run.manifest);
-  const allCaptures=['before','after'].flatMap(phase=>captureEntries(run.manifest.captures[phase]).map(entry=>({phase,entry})));
+  const whole=wholePageReviewCoverage(effectiveManifest);
+  const allCaptures=['before','after'].flatMap(phase=>captureEntries(effectiveManifest.captures[phase]).map(entry=>({phase,entry})));
   const crossCaptures=whole.ready?(originalCount<=24?allCaptures:[...new Map([...whole.selected,...scopeReviewCaptures(run),...(run.counterCaptures||[])].map(item=>[JSON.stringify([item.phase,item.entry.stateId,item.entry.configurationId]),item])).values()]):[];
   if(crossCaptures.filter(item=>item.entry.screenshot).length>24)throw Error('Cross-region scope exceeds 24 originals; use a complete independent external review instead of dropping evidence.');
   // Validate the complete execution plan before paying for any regional calls.
@@ -280,14 +372,14 @@ export async function runAiVisualReview(directory, options) {
     if(actual.width!==entry.screenshotSize.width||actual.height!==entry.screenshotSize.height)throw Error('Whole-page screenshot dimensions do not match capture metadata: '+entry.screenshot);
   }
   if(!active||run.retryAttempt)assertReviewCallBudget(options.maxModelCalls,options.resumeIdentity?0:batches.length+(whole.ready?1:0));
-  const preflight=await saveNativeReviewPlan(directory,options,{regionalCalls:batches.length,crossCalls:whole.ready?1:0});assertGoalBoundCallCeiling(run,options,preflight);if(options.preflightOnly)return {status:'preflight-only',plan:preflight};
+  const preflight=await saveNativeReviewPlan(directory,options,{regionalCalls:batches.length,crossCalls:whole.ready?1:0,unchangedCandidates});assertGoalBoundCallCeiling(run,options,preflight);if(options.preflightOnly)return {status:'preflight-only',plan:preflight};
   for(const [index,batch] of batches.entries()){
     options.signal.throwIfAborted();
     const cwd=join(options.cwd,`batch-${index+1}`);await mkdir(cwd,{recursive:true});
     const assigned=assignedBatches[index],entries=[...assigned.before,...assigned.after];
     const refs=new Set(entries.map(entry=>entry.screenshot));
     const subset={...run,confirmedTaskOriginals:taskScope.map(item=>item.entry.screenshot).filter(Boolean),manifest:{...run.manifest,verificationRecords:verification.records.filter(record=>entries.some(entry=>record.stateIds.includes(entry.stateId))),captures:{before:run.manifest.captures.before?{states:assigned.before}:null,after:{states:assigned.after}},reviewAttachments:(run.manifest.reviewAttachments||[]).filter(item=>refs.has(item.screenshot))}};
-    const review=await reviewBatch(directory,subset,{...options,cwd,purpose:'regional-batch',reviewStage:batch.reviewStage},false);
+    const review=await reviewBatch(directory,subset,{...options,cwd,purpose:'regional-batch',reviewStage:batch.reviewStage,plannedManifest:effectiveManifest},false);
     reviews.push(review);
   }
   let cross=null;
@@ -295,14 +387,14 @@ export async function runAiVisualReview(directory, options) {
     const cwd=join(options.cwd,'cross-region');await mkdir(cwd,{recursive:true});
     const refs=new Set(crossCaptures.map(item=>item.entry.screenshot).filter(Boolean));
     const subset={...run,manifest:{...run.manifest,captures:{before:run.manifest.captures.before?{states:crossCaptures.filter(item=>item.phase==='before').map(item=>item.entry)}:null,after:{states:crossCaptures.filter(item=>item.phase==='after').map(item=>item.entry)}},reviewAttachments:(run.manifest.reviewAttachments||[]).filter(item=>refs.has(item.screenshot))}};
-    cross=await reviewBatch(directory,subset,{...options,cwd,purpose:'cross-region',reviewStage:'cross-region',regionalReviews:reviews,plannedManifest:run.manifest},false);
+    cross=await reviewBatch(directory,subset,{...options,cwd,purpose:'cross-region',reviewStage:'cross-region',regionalReviews:reviews,plannedManifest:effectiveManifest},false);
   }
   const coverage={kind:'regional-and-whole-page',regionalVerdicts:reviews.map(item=>item.verdict),crossRegionVerdict:cross?.verdict||'not-run',expectedContexts:whole.expectedContexts,coveredContexts:whole.coveredContexts,wholePageScreenshotRefs:whole.selected.map(item=>item.entry.screenshot),missingContexts:whole.missingContexts,missingStates:whole.missingStates,exceeded:whole.exceeded};
   const allReviews=cross?[...reviews,cross]:reviews;
   const brandAssessments=aggregateBrandAssessments(allReviews,await designSystemContext(await loadRun(directory)));
   const findings=reviews.flatMap((review,index)=>review.findings.map(item=>({...item,id:`B${index+1}_${item.id}`})));
   const verdict=allReviews.some(item=>item.verdict==='fail')?'fail':cross?.verdict==='pass'&&reviews.every(item=>item.verdict==='pass')?'pass':'needs-evidence';
-  const review={schemaVersion:'0.1',skillId:'visual-qa-evaluator',coverage,reviewer:{type:'model',name:'Codex independent regional and whole-page review',version:reviews[0].reviewer.version+'; paired-batches@2; cross-region@2'},reviewedAt:new Date().toISOString(),verdict,screenshotRefs:[...new Set(allReviews.flatMap(item=>item.screenshotRefs))],attachmentRefs:[...new Set(allReviews.flatMap(item=>item.attachmentRefs||[]))],...(verification.digest?{verificationDigest:verification.digest,verificationRefs:[...new Set(allReviews.flatMap(item=>item.verificationRefs||[]))]}:{}),findings:[...findings,...(cross?.findings||[]).map(item=>({...item,id:'X_'+item.id}))],rationale:[...reviews.map((item,index)=>`Batch ${index+1}: ${item.rationale}`),...(cross?[`Cross-region: ${cross.rationale}`]:[])].join('\n'),limitations:[...new Set(allReviews.flatMap(item=>item.limitations)), ...(cross?['Whole-page and regional QA covers only the explicitly planned routes, devices and states; it is not whole-site or human acceptance.']:['Independent whole-page review was not run: add original default-state full-page overviews for every planned route/device, resolve missing states, and keep the complete overview and scoped input set within 24 images. Regional passes do not establish cross-region consistency.'])]};
+  const review={schemaVersion:'0.1',skillId:'visual-qa-evaluator',coverage,reviewer:{type:'model',name:'Codex independent regional and whole-page review',version:reviews[0].reviewer.version+'; paired-batches@2; cross-region@2'},reviewedAt:new Date().toISOString(),verdict,screenshotRefs:[...new Set(allReviews.flatMap(item=>item.screenshotRefs))],...(unchangedRecords.length?{unchangedRegressionControls:unchangedRecords}:{}),attachmentRefs:[...new Set(allReviews.flatMap(item=>item.attachmentRefs||[]))],...(verification.digest?{verificationDigest:verification.digest,verificationRefs:[...new Set(allReviews.flatMap(item=>item.verificationRefs||[]))]}:{}),findings:[...findings,...(cross?.findings||[]).map(item=>({...item,id:'X_'+item.id}))],rationale:[...reviews.map((item,index)=>`Batch ${index+1}: ${item.rationale}`),...(cross?[`Cross-region: ${cross.rationale}`]:[])].join('\n'),limitations:[...new Set(allReviews.flatMap(item=>item.limitations)), ...(unchangedRecords.length?[`Pixel-identical pre-screened regression controls (${unchangedRecords.length} pair(s)) retained with SHA-256 bindings and not counted as improvements.`]:[]), ...(cross?['Whole-page and regional QA covers only the explicitly planned routes, devices and states; it is not whole-site or human acceptance.']:['Independent whole-page review was not run: add original default-state full-page overviews for every planned route/device, resolve missing states, and keep the complete overview and scoped input set within 24 images. Regional passes do not establish cross-region consistency.'])]};
   if(run.manifest.verificationEvidence?.digest){
     const current=await readVerificationEvidence(directory,(await loadRun(directory)).manifest);
     if(current.digest!==run.manifest.verificationEvidence.digest)throw Error('Verification changed during AI review.');

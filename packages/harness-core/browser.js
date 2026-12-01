@@ -19,6 +19,52 @@ export async function assertNoPreviewErrorOverlay(page) {
   if (overlay) throw new Error(`Preview has ${overlay === 'astro-error-overlay' ? 'an Astro' : 'a Vite'} error overlay; fix the app before capturing evidence.`);
 }
 
+export function attachRuntimeTelemetry(page) {
+  const pageErrors = [];
+  const consoleErrors = [];
+  const failedRequests = [];
+  const httpErrors = [];
+  const clip = value => String(value ?? '').trim().slice(0, 300);
+  page.on('pageerror', error => {
+    if (pageErrors.length < 20) pageErrors.push(clip(error?.message || error));
+  });
+  page.on('console', message => {
+    if (message.type() === 'error' && consoleErrors.length < 20) consoleErrors.push(clip(message.text()));
+  });
+  page.on('requestfailed', request => {
+    if (failedRequests.length >= 20) return;
+    const errorText = clip(request.failure()?.errorText || 'request-failed');
+    const aborted = /ERR_ABORTED|NS_BINDING_ABORTED|cancelled/i.test(errorText);
+    failedRequests.push({ url: clip(request.url()), resourceType: request.resourceType(), errorText, aborted });
+  });
+  page.on('response', response => {
+    if (httpErrors.length >= 20) return;
+    const status = response.status();
+    if (status >= 400 && !response.request().isNavigationRequest()) {
+      httpErrors.push({ url: clip(response.url()), resourceType: response.request().resourceType(), status });
+    }
+  });
+  return {
+    snapshot: () => ({ pageErrors: [...pageErrors], consoleErrors: [...consoleErrors], failedRequests: [...failedRequests], httpErrors: [...httpErrors] })
+  };
+}
+
+async function applyConfigurationScale(context, configuration) {
+  const fontScale = configuration?.fontScale;
+  const zoom = configuration?.zoom;
+  if ((fontScale === undefined || fontScale === 1) && (zoom === undefined || zoom === 1)) return;
+  await context.addInitScript(({ fScale, zScale }) => {
+    const apply = () => {
+      const root = document.documentElement;
+      if (!root) return;
+      if (fScale !== undefined && fScale !== 1) root.style.setProperty('font-size', `${fScale * 100}%`, 'important');
+      if (zScale !== undefined && zScale !== 1) root.style.setProperty('zoom', String(zScale), 'important');
+    };
+    if (document.documentElement) apply();
+    document.addEventListener('DOMContentLoaded', apply, { once: true });
+  }, { fScale: fontScale, zScale: zoom });
+}
+
 export async function captureBrowser({ url, directory, phase, viewports = DEFAULT_VIEWPORTS, channel = 'chrome', signal }) {
   signal?.throwIfAborted();
   if (!['before', 'after'].includes(phase)) throw new Error('Phase must be before or after.');
@@ -36,6 +82,7 @@ export async function captureBrowser({ url, directory, phase, viewports = DEFAUL
       signal?.throwIfAborted();
       const context = await browser.newContext({ viewport, deviceScaleFactor: 1, reducedMotion: 'reduce' });
       const page = await context.newPage();
+      const telemetry = attachRuntimeTelemetry(page);
       // Large background video and long-lived app requests can delay `load`
       // indefinitely even though the reviewable UI is already rendered.
       const response = await page.goto(parsed.href, { waitUntil: 'domcontentloaded', timeout: 30000 });
@@ -44,7 +91,7 @@ export async function captureBrowser({ url, directory, phase, viewports = DEFAUL
       await assertNoPreviewErrorOverlay(page);
       const screenshot = `${name}.png`;
       await page.screenshot({ path: join(target, screenshot), animations: 'disabled' });
-      results[name] = { ...viewport, status: response?.status() ?? null, finalUrl: page.url(), screenshot: `${phase}/${screenshot}`, dom: await captureDom(page) };
+      results[name] = { ...viewport, status: response?.status() ?? null, finalUrl: page.url(), screenshot: `${phase}/${screenshot}`, dom: await captureDom(page), runtimeTelemetry: telemetry.snapshot() };
       await context.close();
     }
     signal?.throwIfAborted();
@@ -249,7 +296,30 @@ export async function captureDom(page) {
         focusVisible:element.matches(':focus-visible'),bounds:{x:Math.round(rect.x),y:Math.round(rect.y),width:Math.round(rect.width),height:Math.round(rect.height)}};
     })(),
     landmarks: { main: document.querySelectorAll('main,[role="main"]').length, navigation: document.querySelectorAll('nav,[role="navigation"]').length },
-    images: { count: document.querySelectorAll('img').length, missingAlt: [...document.querySelectorAll('img')].filter(item => !item.hasAttribute('alt')).map(item => item.getAttribute('src') || '').slice(0, 20) },
+    images: {
+      count: document.querySelectorAll('img').length,
+      missingAlt: [...document.querySelectorAll('img')].filter(item => !item.hasAttribute('alt')).map(item => item.getAttribute('src') || '').slice(0, 20),
+      broken: [...document.querySelectorAll('img')].filter(item => {
+        const rect = item.getBoundingClientRect(), style = getComputedStyle(item);
+        // A deferred lazy image (or an in-flight request) has no decoded width
+        // yet. Only a completed load with no decoded image proves failure.
+        return rect.width > 0 && rect.height > 0 && style.visibility !== 'hidden' && style.display !== 'none' && item.complete && item.naturalWidth === 0;
+      }).map(item => item.getAttribute('src') || 'unknown-image').slice(0, 20)
+    },
+    kvPairs: [...document.querySelectorAll('dl dt')].map(dt => {
+      const dd = dt.nextElementSibling?.tagName === 'DD' ? dt.nextElementSibling : null;
+      if (!dd) return null;
+      const lRect = dt.getBoundingClientRect(), vRect = dd.getBoundingClientRect(), vStyle = getComputedStyle(dd);
+      if (lRect.width <= 0 || vRect.width <= 0) return null;
+      return {
+        label: (dt.innerText ?? dt.textContent ?? '').trim().slice(0, 80),
+        value: (dd.innerText ?? dd.textContent ?? '').trim().slice(0, 120),
+        labelRect: { x: Math.round(lRect.x), y: Math.round(lRect.y), width: Math.round(lRect.width), height: Math.round(lRect.height) },
+        valueRect: { x: Math.round(vRect.x), y: Math.round(vRect.y), width: Math.round(vRect.width), height: Math.round(vRect.height) },
+        valueFontSize: parseFloat(vStyle.fontSize) || null,
+        valueFontWeight: Number(vStyle.fontWeight) || null
+      };
+    }).filter(Boolean).slice(0, 20),
     unlabeledInputs: [...document.querySelectorAll('input,select,textarea')].filter(item => {
       const id = item.getAttribute('id');
       return !item.getAttribute('aria-label') && !item.getAttribute('aria-labelledby') && !(id && document.querySelector(`label[for="${CSS.escape(id)}"]`)) && !item.closest('label');
@@ -324,9 +394,31 @@ export async function captureBrowserPlan({ plan, directory, phase, channel = 'ch
     for (const state of plan.states) {
       for (const configuration of configurationsForState(plan, state)) {
         signal?.throwIfAborted();
-        const context = await browser.newContext({ viewport: configuration.viewport, deviceScaleFactor: 1, reducedMotion: 'reduce' });
+        const context = await browser.newContext({
+          viewport: configuration.viewport,
+          deviceScaleFactor: 1,
+          reducedMotion: 'reduce',
+          ...(configuration.colorScheme ? { colorScheme: configuration.colorScheme } : {})
+        });
+        await applyConfigurationScale(context, configuration);
         const page = await context.newPage();
-        const result = { ...(state.sourceEntries?{plannedState:structuredClone(state)}:{}), ...(state.title ? {title:state.title} : {}), ...(state.region ? {plannedRegion:structuredClone(state.region)} : {}), ...(state.scrollSurface ? {plannedScrollSurface:state.scrollSurface} : {}), captureMode: state.captureMode || 'viewport', stateId: state.id, configurationId: configuration.id, start: state.start, actions: state.actions, ...configuration.viewport, reached: false };
+        const telemetry = attachRuntimeTelemetry(page);
+        const result = {
+          ...(state.sourceEntries?{plannedState:structuredClone(state)}:{}),
+          ...(state.title ? {title:state.title} : {}),
+          ...(state.region ? {plannedRegion:structuredClone(state.region)} : {}),
+          ...(state.scrollSurface ? {plannedScrollSurface:state.scrollSurface} : {}),
+          ...(configuration.fontScale !== undefined ? { fontScale: configuration.fontScale } : {}),
+          ...(configuration.zoom !== undefined ? { zoom: configuration.zoom } : {}),
+          ...(configuration.colorScheme ? { configuredColorScheme: configuration.colorScheme } : {}),
+          captureMode: state.captureMode || 'viewport',
+          stateId: state.id,
+          configurationId: configuration.id,
+          start: state.start,
+          actions: state.actions,
+          ...configuration.viewport,
+          reached: false
+        };
         let response;
         page.on('response', candidate => {
           const request = candidate.request();
@@ -360,8 +452,8 @@ export async function captureBrowserPlan({ plan, directory, phase, channel = 'ch
           }
           if (measureRuntime) {
             result.finalStateEvidence = await verifyTerminalState(page, terminalAssertions);
-            const measurement = await measureRuntime(page);
-            Object.assign(result, {reached: true, status: response.status(), finalUrl: page.url(), measurement});
+            const measurement = await measureRuntime(page, telemetry);
+            Object.assign(result, {reached: true, status: response.status(), finalUrl: page.url(), measurement, runtimeTelemetry: telemetry.snapshot()});
             continue;
           }
           const region = state.region ? await verifyRegionSource(page,state.region,sourceRoot) : null;
@@ -396,13 +488,13 @@ export async function captureBrowserPlan({ plan, directory, phase, channel = 'ch
           }
           if(documentCapture&&(screenshotSize.width<documentSize.width||screenshotSize.height<documentSize.height))throw Error('Whole-page screenshot does not cover its complete document.');
           Object.assign(result,{documentSize,screenshotSize});
-          Object.assign(result, { reached: true, status: response?.status() ?? null, finalUrl: page.url(), screenshot: `${phase}/${screenshot}`, dom: await captureDom(page), ...(region ? { region } : {}) });
+          Object.assign(result, { reached: true, status: response?.status() ?? null, finalUrl: page.url(), screenshot: `${phase}/${screenshot}`, dom: await captureDom(page), runtimeTelemetry: telemetry.snapshot(), ...(region ? { region } : {}) });
         } catch (error) {
           signal?.throwIfAborted();
           if(error.pageSurfaces)result.pageSurfaces=error.pageSurfaces;
           delete result.finalStateEvidence;
           delete result.componentInstance;
-          Object.assign(result, { error: error.message, status: response?.status() ?? null, failedAction: result.completedActions ?? 0, finalUrl: page.url() || state.start.url });
+          Object.assign(result, { error: error.message, status: response?.status() ?? null, failedAction: result.completedActions ?? 0, finalUrl: page.url() || state.start.url, runtimeTelemetry: telemetry.snapshot() });
         } finally {
           states.push(result);
           await context.close().catch(()=>{});

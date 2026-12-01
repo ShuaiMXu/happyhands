@@ -12,6 +12,30 @@ const text=value=>typeof value==='string'&&value.trim().length>0;
 const safeId=value=>typeof value==='string'&&/^[a-z][a-z0-9-]{0,47}$/.test(value);
 const statuses=new Set(['fixed','preserved','fail','needs-evidence','not-applicable']);
 const ruleSource=new URL('../rules.json',import.meta.url);
+const PLATFORM_PROFILES={
+ 'native-16x9':{topRatio:0.05,bottomRatio:0.08,leftRatio:0.05,rightRatio:0.05,minReadableTextRatio:0.022},
+ 'vertical-9x16':{topRatio:0.12,bottomRatio:0.22,leftRatio:0.06,rightRatio:0.14,minReadableTextRatio:0.024},
+ 'feed-4x5':{topRatio:0.08,bottomRatio:0.14,leftRatio:0.06,rightRatio:0.06,minReadableTextRatio:0.024},
+ 'x-mobile-card':{topRatio:0.07,bottomRatio:0.15,leftRatio:0.05,rightRatio:0.05,minReadableTextRatio:0.026}
+};
+
+export function computePlatformSafeZones(constraints){
+ const profileName=constraints?.platformProfile||'native-16x9';
+ const preset=PLATFORM_PROFILES[profileName];
+ if(!preset)throw Error(`Unsupported video platformProfile: ${profileName}`);
+ const width=constraints.width,height=constraints.height;
+ const topPx=Math.round(height*preset.topRatio);
+ const bottomPx=Math.round(height*preset.bottomRatio);
+ const leftPx=Math.round(width*preset.leftRatio);
+ const rightPx=Math.round(width*preset.rightRatio);
+ return {
+  profile:profileName,
+  dimensions:{width,height},
+  insetsPx:{top:topPx,bottom:bottomPx,left:leftPx,right:rightPx},
+  safeContentBox:{x:leftPx,y:topPx,width:width-leftPx-rightPx,height:height-topPx-bottomPx},
+  minReadableTextPx:Math.max(18,Math.round(height*preset.minReadableTextRatio))
+ };
+}
 
 async function regular(root,path,maxBytes=512*1024*1024){
  if(!text(path)||path.includes('\\')||isAbsolute(path)||path.split('/').some(part=>!part||part==='.'||part==='..'))throw Error('Expected a relative regular-file path.');
@@ -24,6 +48,7 @@ export function validateManifest(value){
  for(const key of ['name','audience','channel','message','action','editorId'])if(!text(value.project?.[key]))throw Error('Missing project '+key+'.');
  const c=value.constraints;
  if(!c||![c.width,c.height].every(n=>Number.isInteger(n)&&n>=16&&n<=7680)||!Number.isFinite(c.fps)||c.fps<1||c.fps>120||!Number.isFinite(c.durationSeconds)||c.durationSeconds<=0||c.durationSeconds>120||!['sfx-only','silent','mixed'].includes(c.audio))throw Error('Invalid short-video delivery constraints.');
+ if(c.platformProfile!==undefined&&!PLATFORM_PROFILES[c.platformProfile])throw Error('Unsupported constraints.platformProfile.');
  for(const phase of ['before','after']){
   const source=value[phase];if(!source||!text(source.video)||!text(source.sourceRoot)||!text(source.provenance)||!Array.isArray(source.sourceFiles)||!source.sourceFiles.length||source.sourceFiles.length>1024||new Set(source.sourceFiles).size!==source.sourceFiles.length)throw Error('Missing unique declared '+phase+' inputs and provenance.');
  }
@@ -61,13 +86,18 @@ export async function collectVideo({manifestPath,out,ffmpeg='ffmpeg',ffprobe='ff
   await freeze(out,'tools.json',Buffer.from(json(tools)),artifacts);
   const versions={},deliverables={};const base=dirname(resolve(manifestPath));
   if(manifest.deliverables){
-   if(typeof manifest.deliverables!=='object'||Array.isArray(manifest.deliverables)||Object.keys(manifest.deliverables).some(key=>!['cover','editableSource'].includes(key)))throw Error('Only cover and editableSource deliverables are supported.');
+   if(typeof manifest.deliverables!=='object'||Array.isArray(manifest.deliverables)||Object.keys(manifest.deliverables).some(key=>!['cover','editableSource','clientCapture'].includes(key)))throw Error('Only cover, editableSource and clientCapture deliverables are supported.');
    for(const [kind,input] of Object.entries(manifest.deliverables)){
     if(!text(input))throw Error('Deliverable paths must be explicit.');const source=resolve(base,input),bytes=await regular(dirname(source),basename(source),kind==='cover'?32*1024*1024:256*1024*1024);
     if(kind==='cover'&&!bytes.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10])))throw Error('The cover deliverable must be an actual PNG.');
     if(kind==='editableSource'&&(bytes.length<32||!bytes.subarray(0,4).equals(Buffer.from([80,75,3,4]))))throw Error('The editable source deliverable must be a non-empty ZIP.');
-    const path=kind==='cover'?'deliverables/cover.png':'deliverables/editable-source.zip';deliverables[kind]=await freeze(out,path,bytes,artifacts);
+    if(kind==='clientCapture'&&!bytes.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10])))throw Error('The clientCapture deliverable must be an actual PNG screenshot of client playback.');
+    const path=kind==='cover'?'deliverables/cover.png':kind==='editableSource'?'deliverables/editable-source.zip':'deliverables/client-capture.png';deliverables[kind]=await freeze(out,path,bytes,artifacts);
    }
+  }
+  if(manifest.constraints.platformProfile){
+   const safeZones=computePlatformSafeZones(manifest.constraints);
+   await freeze(out,'safe-zones.json',Buffer.from(json(safeZones)),artifacts);
   }
   for(const phase of ['before','after']){
    const spec=manifest[phase],sourceRoot=resolve(base,spec.sourceRoot),video=resolve(base,spec.video);const videoRoot=dirname(video),videoName=video.slice(videoRoot.length+1);const bytes=await regular(videoRoot,videoName);
@@ -115,9 +145,13 @@ export function validateVideoReview(report,evidence,digest){
  if(report.verdict==='pass'){
   if(['before','after'].some(phase=>!covers(report.playback?.[phase]?.watched,duration)||(versions[phase].technical.measured.audioStreams>0&&!covers(report.playback?.[phase]?.listened,duration))))throw Error('Passing review requires complete actual before/after playback and listening.');
   if(['before','after'].some(phase=>!completeTechnicalPass(versions[phase].technical))||report.segments.some(s=>s.status!=='pass')||report.rules.some(r=>!['fixed','preserved','not-applicable'].includes(r.status)))throw Error('Failed or missing technical, segment or rule evidence cannot pass.');
-  for(const [kind,id] of [['cover','V-cover'],['editableSource','V-export']]){
+  for(const [kind,id] of [['cover','V-cover'],['editableSource','V-export'],['clientCapture','V-framing']]){
    const item=evidence.deliverables?.[kind],row=report.rules.find(rule=>rule.id===id);
-   if(item&&(row.status==='not-applicable'||!row.artifactRefs?.includes(item.path)))throw Error('Declared cover and editable-source delivery require explicit independent artifact review.');
+   if(item&&(row.status==='not-applicable'||!row.artifactRefs?.includes(item.path)))throw Error('Declared cover, editable-source and client-capture delivery require explicit independent artifact review.');
+  }
+  if(manifest.constraints.platformProfile){
+   const framing=report.rules.find(rule=>rule.id==='V-framing');
+   if(!framing||framing.status==='not-applicable'||!framing.artifactRefs?.includes('safe-zones.json'))throw Error('Platform-adapted video review requires V-framing to inspect safe-zones.json explicitly.');
   }
  }
  return {status:report.verdict,humanJudgment:'pending'};

@@ -20,6 +20,46 @@ export function summarizeReviewCosts(record){
  if(['calls','inputTokens','cachedInputTokens','outputTokens','unknownUsage','pending'].some(key=>!Number.isSafeInteger(total[key])||total[key]<0))throw Error('Review cost totals exceed safe integer limits.');
  total.uncachedInputTokens=total.inputTokens-total.cachedInputTokens;return total;
 }
+
+export function summarizeCostsByStage(record){
+ const byStage={};
+ for(const original of record.calls||[]){
+  const call=original.reconciliation?{...original,state:'settled',usage:original.reconciliation.usage,outcome:original.reconciliation.execution}:original;
+  const bucketKey=String(call.stage||'review').split(':')[0];
+  const bucket=(byStage[bucketKey]||={calls:0,inputTokens:0,cachedInputTokens:0,outputTokens:0,unknownUsage:0,pending:0,uncachedInputTokens:0});
+  bucket.calls++;
+  if(call.state==='reserved'){bucket.pending++;continue;}
+  if(!call.usage){bucket.unknownUsage++;continue;}
+  bucket.inputTokens+=call.usage.input_tokens;bucket.cachedInputTokens+=call.usage.cached_input_tokens;bucket.outputTokens+=call.usage.output_tokens;
+  bucket.uncachedInputTokens=bucket.inputTokens-bucket.cachedInputTokens;
+ }
+ return byStage;
+}
+
+export function estimateImageInputTokens({width,height}){
+ const w=Math.max(1,Number(width||0)),h=Math.max(1,Number(height||0));
+ // Standard 512px vision tile model (low bound) vs pixel-area/750 model (high bound).
+ let scaledW=w,scaledH=h;
+ const longest=Math.max(scaledW,scaledH);
+ if(longest>2048){const r=2048/longest;scaledW*=r;scaledH*=r;}
+ const shortest=Math.min(scaledW,scaledH);
+ if(shortest>768){const r=768/shortest;scaledW*=r;scaledH*=r;}
+ const tiles=Math.max(1,Math.ceil(scaledW/512)*Math.ceil(scaledH/512));
+ const tiled=85+170*tiles;
+ const area=Math.max(85,Math.ceil((w*h)/750));
+ return {low:Math.min(tiled,area),high:Math.max(tiled,area),estimated:Math.round((tiled+area)/2),tiles};
+}
+
+export function estimateTextTokens(byteLength){
+ const bytes=Math.max(0,Number(byteLength||0));
+ return Math.ceil(bytes/3.8);
+}
+
+// Detect accidental base64-encoded PNG payloads dumped into tool text events (#34).
+const PNG_BASE64_TEXT_RE = /iVBORw0KGgo[A-Za-z0-9+/=]{2048,}/;
+export function detectBase64ImageInText(text){
+ return PNG_BASE64_TEXT_RE.test(String(text??''));
+}
 export async function readReviewCosts(directory){
  const run=await loadRun(directory),ref=run.manifest.reviewCosts;
  if(!ref)return null;
@@ -98,11 +138,21 @@ export function reviewUsageCollector(){
   const lineLimit = 256 * 1024;
   const largeItemEvent = /^\s*\{\s*"type"\s*:\s*"item\.(?:started|updated|completed)"\s*,/;
   const summaries = new Map();
-  let tail = '', invalid = false, discarding = false;
+  let tail = '', invalid = false, discarding = false, base64TextLeak = false;
 
   function readLine(text) {
+    if (detectBase64ImageInText(text)) base64TextLeak = true;
     try {
       const event = JSON.parse(text);
+      if (event.type === 'result' && event.subtype === 'success' && event.usage) {
+        const u = event.usage;
+        const cached = Number(u.cache_read_input_tokens || 0);
+        const input = Number(u.input_tokens || 0) + cached + Number(u.cache_creation_input_tokens || 0);
+        const normalized = { input_tokens: input, cached_input_tokens: cached, output_tokens: Number(u.output_tokens || 0) };
+        if (!validUsage(normalized)) { invalid = true; return; }
+        summaries.set(JSON.stringify(normalized), normalized);
+        return;
+      }
       if (event.type !== 'turn.completed') return;
       if (!validUsage(event.usage)) {
         invalid = true;
@@ -111,12 +161,13 @@ export function reviewUsageCollector(){
       const value = Object.fromEntries(['input_tokens', 'cached_input_tokens', 'output_tokens'].map(key => [key, event.usage[key]]));
       summaries.set(JSON.stringify(value), value);
     } catch {
-      if (/"type"\s*:\s*"turn.completed"/.test(text)) invalid = true;
+      if (/"type"\s*:\s*"(?:turn\.completed|result)"/.test(text)) invalid = true;
     }
   }
 
   return {
     push(chunk) {
+      if (detectBase64ImageInText(chunk)) base64TextLeak = true;
       const parts = String(chunk).split('\n');
       for (const [index, part] of parts.entries()) {
         if (invalid) return;
@@ -139,6 +190,9 @@ export function reviewUsageCollector(){
         discarding = false;
       }
     },
+    hasBase64TextLeak() {
+      return base64TextLeak;
+    },
     finish() {
       if (tail.trim()) readLine(tail);
       return !invalid && summaries.size === 1 ? [...summaries.values()][0] : null;
@@ -147,7 +201,7 @@ export function reviewUsageCollector(){
 }
 export async function reviewCostReport(directory){
  const stored=await readReviewCosts(directory),record=stored||await initialCosts(await loadRun(directory));
- return {status:stored?'measured':record.baseline.unmeasuredHistory?'unmeasured-history':'not-started',scope:'Native visual-review attempts recorded by review-costs@1; external and pre-instrumentation calls are not measured.',assurance:{calls:'Reservation ceiling; attempts are not refunded.',tokens:'Observed stop-before-next-call thresholds, not a per-call hard maximum.'},policy:record.policy,totals:summarizeReviewCosts(record),pending:record.calls.filter(call=>call.state==='reserved'&&!call.reconciliation),uncertain:record.calls.filter(call=>call.outcome==='uncertain'&&!call.reconciliation),policyChanges:record.policyChanges};
+ return {status:stored?'measured':record.baseline.unmeasuredHistory?'unmeasured-history':'not-started',scope:'Model attempts across diagnosis, execute and visual-review recorded by review-costs@1; external uninstrumented calls are not measured.',assurance:{calls:'Reservation ceiling; attempts are not refunded.',tokens:'Observed stop-before-next-call thresholds, not a per-call hard maximum.'},policy:record.policy,totals:summarizeReviewCosts(record),byStage:summarizeCostsByStage(record),pending:record.calls.filter(call=>call.state==='reserved'&&!call.reconciliation),uncertain:record.calls.filter(call=>call.outcome==='uncertain'&&!call.reconciliation),policyChanges:record.policyChanges};
 }
 
 export async function reconcileReviewCall(directory,id,{reason,evidencePath}){

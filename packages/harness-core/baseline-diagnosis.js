@@ -16,6 +16,7 @@ import {readVerificationFile} from './verification.js';
 import {stageDesignGuidance,verifyDesignGuidanceSnapshot} from '../skill-core/design-guidance.js';
 import {pngDimensions} from './whole-page.js';
 import {assertDiagnosis,compareDiagnosisFindings} from './diagnosis.js';
+import {assertCostPolicy,estimateImageInputTokens,estimateTextTokens,reserveReviewCall,reviewCostReport,reviewUsageCollector,settleReviewCall} from './review-costs.js';
 
 const hash=bytes=>createHash('sha256').update(bytes).digest('hex');
 const encode=value=>JSON.stringify(value,null,2)+'\n';
@@ -93,7 +94,7 @@ Cite all assigned originals in screenshotRefs. Each finding needs its own eviden
 
 // Every bounded read-only session must account for its own originals. The
 // aggregate is publishable only when every batch succeeds against the same inputs.
-async function diagnoseBatch(run,diagnosis,entries,{cwd,generate,signal,language,batchIndex,batchCount,totalOriginals,shared}){
+async function diagnoseBatch(run,diagnosis,entries,{cwd,generate,signal,language,batchIndex,batchCount,totalOriginals,shared,costPolicy,trackCosts=false,modelIdentity=null,retryReason}){
  const session=await mkdtemp(join(cwd,'baseline-'));
  const design=await stageDesignGuidance(session,'review',experienceGuidanceProfile(run));
  const {experience,findingPolicy,ownedUi}=shared;
@@ -139,7 +140,33 @@ async function diagnoseBatch(run,diagnosis,entries,{cwd,generate,signal,language
  await writeFile(join(session,'context.json'),contextBytes);
  const prompt=baselinePrompt({readingPlan,findingPolicy,method,methodManifest,language,originalRefs,batchIndex,batchCount});
  await writeFile(join(session,'prompt.txt'),prompt);let events='';
- try{await generate(process.env.WORKBENCH_CODEX||'codex',[...args,'--','-'],{cwd:session,input:prompt,signal,onOutput:chunk=>{events=(events+chunk).slice(-4*1024*1024);}});}finally{await writeFile(join(session,'events.jsonl'),events);}
+ const callKey=hash(encode({phase:'diagnosis',runId:run.manifest.id,batchIndex,batchCount,contextHash:hash(contextBytes),promptHash:hash(prompt),originals:originals.map(o=>({ref:o.reference,sha256:o.sha256}))}));
+ const shouldReserve=Boolean(trackCosts || costPolicy !== undefined || (await loadRun(run.directory)).manifest.reviewCosts);
+ const usageCollector=reviewUsageCollector();
+ let callId=null,failure=null;
+ if(shouldReserve){
+  callId=await reserveReviewCall(run.directory,{key:callKey,stage:`diagnosis:batch-${batchIndex+1}`,policy:costPolicy,modelIdentity,retryReason});
+ }
+ try{
+  await generate(process.env.WORKBENCH_CODEX||'codex',[...args,'--','-'],{cwd:session,input:prompt,signal,onOutput:(chunk,stream)=>{
+   if(stream!=='stderr')usageCollector.push(chunk);
+   events=(events+chunk).slice(-4*1024*1024);
+  }});
+ }catch(error){
+  failure=error;throw error;
+ }finally{
+  const measured=usageCollector.finish();
+  await writeFile(join(session,'events.jsonl'),events);
+  if(callId){
+   await settleReviewCall(run.directory,callId,{usage:measured,outcome:failure?(measured?'failed':'uncertain'):'completed',error:failure?String(failure.message).slice(0,2000):null});
+  }else if(measured&&!failure){
+   const recordedId=await reserveReviewCall(run.directory,{key:callKey,stage:`diagnosis:batch-${batchIndex+1}`,modelIdentity});
+   await settleReviewCall(run.directory,recordedId,{usage:measured,outcome:'completed'});
+  }
+ }
+ if(usageCollector.hasBase64TextLeak()){
+  throw Error('Diagnosis event stream contained base64-encoded PNG bytes in plain text; inspect image input adapter configuration.');
+ }
  signal.throwIfAborted();
  const verifyInputs=async()=>{
   await verifyDesignGuidanceSnapshot(session,design);
@@ -170,14 +197,50 @@ async function diagnoseBatch(run,diagnosis,entries,{cwd,generate,signal,language
 }
 
 // Model candidates never confirm findings, approve Foundation, or accept changes.
-export async function diagnoseBaseline(directory,diagnosis,{cwd,generate,signal=new AbortController().signal,language='zh',onProgress}={}){
+export async function diagnoseBaseline(directory,diagnosis,{cwd,generate,signal=new AbortController().signal,language='zh',onProgress,costPolicy,maxModelCalls,preflightOnly=false,trackCosts=false,modelIdentity=null,retryReason}={}){
+ if(costPolicy!==undefined)assertCostPolicy(costPolicy);
  const run=await loadRun(directory);
  if(run.manifest.confirmation||run.manifest.plan||run.manifest.execution)throw Error('Start a fresh review before changing a confirmed diagnosis.');
  const roots=captureEntries(run.manifest.captures.before);
  const entries=captureOriginals(run.manifest.captures.before).map(screenshot=>({...roots.find(entry=>captureOriginals({states:[entry]}).includes(screenshot)),screenshot}));
  if(!entries.length||entries.length>MAX_BASELINE_ORIGINALS)throw Error(`Baseline model diagnosis needs 1–${MAX_BASELINE_ORIGINALS} originals across bounded batches; split the explicit review scope without dropping evidence.`);
  if(new Set(entries.map(entry=>entry.screenshot)).size!==entries.length)throw Error('Baseline originals must have unique references.');
+ const batchCount=Math.ceil(entries.length/MAX_BATCH_ORIGINALS);
+ if(maxModelCalls!==undefined){
+  if(!Number.isSafeInteger(maxModelCalls)||maxModelCalls<0)throw Error('maxModelCalls must be a nonnegative safe integer.');
+  if(!preflightOnly&&batchCount>maxModelCalls)throw Error(`Diagnosis call budget exceeded: ${batchCount} planned batch(es), ${maxModelCalls} allowed.`);
+ }
  const baseBinding=binding(run);await mkdir(cwd,{recursive:true});
+ if(preflightOnly){
+  const imageEstimates=[];
+  for(const entry of entries){
+   const bytes=await readVerificationFile(run.directory,entry.screenshot,24*1024*1024);
+   const dims=pngDimensions(bytes);
+   imageEstimates.push({path:entry.screenshot,sha256:hash(bytes),width:dims.width,height:dims.height,tokens:estimateImageInputTokens(dims)});
+  }
+  const visualInput=await generate?.visualCapability?.(undefined,cwd)||{status:'unassessed',model:null,source:'direct-launcher'};
+  const imageLow=imageEstimates.reduce((sum,row)=>sum+row.tokens.low,0);
+  const imageHigh=imageEstimates.reduce((sum,row)=>sum+row.tokens.high,0);
+  const perBatchOverhead=estimateTextTokens(48*1024)*batchCount;
+  const plan={
+   version:'native-diagnosis-preflight@1',
+   requestedCostPolicy:costPolicy||null,
+   potentialModelCalls:batchCount,
+   batchCount,
+   originals:imageEstimates.map(({path,sha256,width,height,tokens})=>({path,sha256,width,height,estimatedTokens:tokens.estimated})),
+   estimatedInputTokens:{
+    images:{low:imageLow,high:imageHigh,estimated:Math.round((imageLow+imageHigh)/2)},
+    contextAndMethodsEstimate:perBatchOverhead,
+    totalFirstPass:{low:imageLow+perBatchOverhead,high:imageHigh+perBatchOverhead,estimated:Math.round((imageLow+imageHigh)/2)+perBatchOverhead},
+    note:'Resolution-based tile/pixel estimate; actual provider tokenization and prompt caching vary.'
+   },
+   costs:await reviewCostReport(directory),
+   visualInput,
+   assurance:'Original PNG files checked locally; no model process started and zero budget reserved.'
+  };
+  await writeFile(join(cwd,'diagnosis-preflight.json'),encode(plan));
+  return {status:'preflight-only',plan};
+ }
  await stageDesignGuidance(directory,'review',experienceGuidanceProfile(run));
  const remediation=await remediationDefinition(remediationProfile(run.manifest.onboarding?.config?.designGuidance?.remediation));
  const shared={remediation,local:await stageLocalMethods(directory),experience:await experienceFor(run),
@@ -185,10 +248,10 @@ export async function diagnoseBaseline(directory,diagnosis,{cwd,generate,signal=
   ownedUi:remediation?.profile.profile==='happyhands'||(run.manifest.onboarding?.repository?.root||'').replaceAll('\\','/').replace(/\/$/,'').toLowerCase()===fileURLToPath(new URL('../../',import.meta.url)).replaceAll('\\','/').replace(/\/$/,'').toLowerCase(),
   designSystem:await designSystemContext(run),projectMemory:await projectMemoryForReview(run),selectedDesignSources:await designSourceContext(run)
  };
- const batchCount=Math.ceil(entries.length/MAX_BATCH_ORIGINALS),completed=[];
+ const completed=[];
  for(let index=0;index<batchCount;index++){
   signal.throwIfAborted();await onProgress?.({batchIndex:index+1,batchCount,originalCount:entries.length});
-  completed.push(await diagnoseBatch(run,diagnosis,entries.slice(index*MAX_BATCH_ORIGINALS,(index+1)*MAX_BATCH_ORIGINALS),{cwd,generate,signal,language,batchIndex:index,batchCount,totalOriginals:entries.length,shared}));
+  completed.push(await diagnoseBatch(run,diagnosis,entries.slice(index*MAX_BATCH_ORIGINALS,(index+1)*MAX_BATCH_ORIGINALS),{cwd,generate,signal,language,batchIndex:index,batchCount,totalOriginals:entries.length,shared,costPolicy:index===0?costPolicy:undefined,trackCosts,modelIdentity,retryReason}));
  }
  signal.throwIfAborted();
  if(JSON.stringify(await designSourceContext(await loadRun(directory)))!==JSON.stringify(shared.selectedDesignSources))throw Error('Selected design sources changed during diagnosis.');

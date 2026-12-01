@@ -22,7 +22,10 @@
               "width": { "type": "integer", "minimum": 240, "maximum": 7680 },
               "height": { "type": "integer", "minimum": 240, "maximum": 7680 }
             }
-          }
+          },
+          "fontScale": { "type": "number", "minimum": 0.5, "maximum": 4 },
+          "zoom": { "type": "number", "minimum": 0.5, "maximum": 4 },
+          "colorScheme": { "type": "string", "enum": ["light", "dark"] }
         }
       }
     },

@@ -26,7 +26,13 @@ export async function diagnoseProduct(directory, {
   signal = new AbortController().signal,
   onProgress,
   verifySource,
-  modelFailure = 'throw'
+  modelFailure = 'throw',
+  costPolicy,
+  maxModelCalls,
+  preflightOnly = false,
+  trackCosts = false,
+  modelIdentity = null,
+  retryReason
 } = {}) {
   if (!['recorded', 'project'].includes(strategy)) throw new Error('Unknown diagnosis strategy.');
   if (!['throw', 'record'].includes(modelFailure)) throw new Error('Unknown diagnosis failure policy.');
@@ -55,11 +61,16 @@ export async function diagnoseProduct(directory, {
     JSON.parse(await readFile(runFilePath(directory, item.path), 'utf8'))
   ));
   let diagnosis = diagnoseRun({run, skillResults});
+  if (preflightOnly) {
+    return diagnoseBaseline(directory, diagnosis, {
+      cwd, generate, signal, language, costPolicy, maxModelCalls, preflightOnly: true, trackCosts, modelIdentity, retryReason
+    });
+  }
   let modelError;
   try {
     await onProgress?.({stage: 'model-diagnosis'});
     diagnosis = await diagnoseBaseline(directory, diagnosis, {
-      cwd, generate, signal, language,
+      cwd, generate, signal, language, costPolicy, maxModelCalls, trackCosts, modelIdentity, retryReason,
       onProgress: progress => onProgress?.({stage: 'model-diagnosis', ...progress})
     });
   } catch (error) {

@@ -7,6 +7,7 @@ import { wholePageReviewCoverage, missingAfterStates, captureRouteKey } from './
 import Ajv from 'ajv/dist/2020.js';
 import schema from '../../visual-review.schema.json' with { type: 'json' };
 import { captureEntries, captureOriginals, captureKey } from './capture-state.js';
+import {unchangedControlEntries} from './unchanged-regression-controls.js';
 
 const validate = new Ajv({ allErrors: true }).compile(schema);
 
@@ -78,16 +79,42 @@ export function assertVisualReview(review, manifest, {regional=false}={}) {
   }
   if(records.length){
     if(review.verificationDigest!==manifest.verificationEvidence?.digest || records.some(record=>!review.verificationRefs?.includes(record.id)))throw Error('Review must acknowledge every assigned verification record.');
-    if((review.verificationRefs||[]).some(id=>!records.some(record=>record.id===id)))throw Error('Unknown verification reference.');
+    for (const id of review.verificationRefs || []) {
+      if (!records.some(record => record.id === id)) {
+        const byArtifact = records.find(record => record.artifactId === id);
+        if (byArtifact) throw Error(`Unknown verification reference "${id}": this is an artifactId UUID for verification record "${byArtifact.id}", not its record.id. Run "harness review-normalize" to convert exact IDs deterministically without re-running visual review.`);
+        const byAttachment = (manifest.reviewAttachments || []).find(item => item.id === id);
+        if (byAttachment) throw Error(`Unknown verification reference "${id}": this is a reviewAttachment UUID, not a verification record ID. Cite attachments in attachmentRefs.`);
+        throw Error(`Unknown verification reference: ${id}`);
+      }
+    }
     if(records.some(record=>record.images.some(image=>!review.screenshotRefs.includes(image.path))))throw Error('Review must inspect every assigned verification original.');
     if(review.verdict==='pass'&&records.some(record=>record.stage!=='auxiliary'&&record.status!=='pass'))throw Error('Passing QA requires successful normal specialist verification.');
   }
 
-  const refs = new Set([...review.screenshotRefs, ...review.findings.flatMap(item => item.screenshotRefs)]);
+  const unchangedRefs = new Set();
+  const unchangedKeys = new Set();
+  for (const control of review.unchangedRegressionControls || []) {
+    if(review.skillId!=='visual-qa-evaluator')throw Error('Unchanged regression controls belong to Visual QA only.');
+    unchangedControlEntries(manifest,control);
+    const key=captureKey(control.stateId,control.configurationId);
+    if(unchangedKeys.has(key))throw Error('Unchanged regression controls must identify distinct state and configuration pairs.');
+    unchangedKeys.add(key);
+    if (!available.has(control.before) || !available.has(control.after) || !control.before.startsWith('before/') || !control.after.startsWith('after/')) {
+      throw new Error(`Unchanged regression control cites unavailable originals: ${control.before} / ${control.after}.`);
+    }
+    unchangedRefs.add(control.before);
+    unchangedRefs.add(control.after);
+  }
+  const refs = new Set([...review.screenshotRefs, ...review.findings.flatMap(item => item.screenshotRefs), ...unchangedRefs]);
   for (const ref of refs) if (!available.has(ref)) throw new Error(`Visual review references a screenshot absent from this run: ${ref}.`);
   for (const id of review.attachmentRefs || []) {
     const attachment = (manifest.reviewAttachments || []).find(item => item.id === id);
-    if (!attachment) throw new Error(`Unknown visual review attachment: ${id}`);
+    if (!attachment) {
+      const byVerification = records.find(record => record.artifactId === id || record.id === id);
+      if (byVerification) throw new Error(`Unknown visual review attachment "${id}": this belongs to specialist verification record "${byVerification.id}", not reviewAttachments. Cite verification records in verificationRefs (not attachmentRefs), or run "harness review-normalize" to fix metadata without re-inspecting images.`);
+      throw new Error(`Unknown visual review attachment: ${id}`);
+    }
     if (!refs.has(attachment.screenshot)) throw new Error('Attachment source must be cited in screenshotRefs.');
   }
   // A run that recorded an absent baseline has no `before/` screenshots to cite. It still has to

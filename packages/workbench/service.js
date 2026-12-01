@@ -1,5 +1,7 @@
 import {assertSiteHandoff} from './site-handoff-contract.js';
-import {collectDesignSources,designSourceContext} from '../harness-core/design-sources.js';
+import {collectDesignSources,designSourceContext,freezeLocalDesignSources} from '../harness-core/design-sources.js';
+import {withIsolatedModelSession} from '../harness-core/isolated-session.js';
+import {configureReviewCosts,reviewCostReport} from '../harness-core/review-costs.js';
 import {readVerificationEvidence} from '../harness-core/verification.js';
 import {assertVisualReview} from '../harness-core/visual-review.js';
 import {runVerificationChecks} from './verification.js';
@@ -18,7 +20,7 @@ import { extractFoundationInventory, FOUNDATION_SKILL_IDS } from '../skill-core/
 import { fileURLToPath } from 'node:url';
 import {withdrawJudgment} from '../harness-core/store.js';
 import {saveRunMemoryException} from '../harness-core/store.js';
-import {projectMemoryRegistry,readRunMemoryExceptions} from '../harness-core/project-memory.js';
+import {projectMemoryRegistry,readRunMemoryExceptions,distillJudgmentMemoryCandidate} from '../harness-core/project-memory.js';
 import { readFile, writeFile, mkdir, readdir, realpath } from 'node:fs/promises';
 import { join, resolve, relative, isAbsolute, basename } from 'node:path';
 import { randomUUID, createHash } from 'node:crypto';
@@ -153,11 +155,12 @@ export function createWorkbench(root, dependencies = {}) {
   }
   async function diagnose(directory, selectedSkills = null, context = {}) {
     const run = await loadRun(directory), config = await configFor(run);
-    return diagnoseProduct(directory, {
+    const archiveDir = context.cwd || join(directory, 'diagnosis-attempts');
+    return withIsolatedModelSession(archiveDir, isolatedCwd => diagnoseProduct(directory, {
       strategy: 'project',
       repo: config.repo,
       selectedSkills: selectedSkills ?? undefined,
-      cwd: context.cwd || join(directory, 'diagnosis-attempts'),
+      cwd: isolatedCwd,
       generate,
       signal: context.signal,
       language: context.language,
@@ -169,7 +172,7 @@ export function createWorkbench(root, dependencies = {}) {
           throw new Error('Repository changed during baseline diagnosis; capture a fresh review.');
         }
       }
-    });
+    }));
   }
   async function onboard(input) {
     const config = await loadProjectConfig(text(input.configPath, 'Project configuration', 2000));
@@ -195,7 +198,11 @@ export function createWorkbench(root, dependencies = {}) {
       const run = await createRun({ spec, url: config.url, outputRoot: runRoot,
         experiencePolicy: CURRENT_EXPERIENCE_POLICY, evidencePolicy: config.evidencePolicy });
       await update({ runId: run.manifest.id, stage: 'capturing' });
-      const onboarding = { config: publicProjectConfig(config), configDigest, repository, ...(input.originRunId ? { parentRunId: input.originRunId, incrementalReview: incremental } : {}) };
+      const pubConfig = publicProjectConfig(config);
+      if (pubConfig.designSources?.length) {
+        pubConfig.designSources = await freezeLocalDesignSources(run.directory, config.repo, pubConfig.designSources);
+      }
+      const onboarding = { config: pubConfig, configDigest, repository, ...(input.originRunId ? { parentRunId: input.originRunId, incrementalReview: incremental } : {}) };
       if(input.fullReview===true)onboarding.fullReviewRequested=true;
       const incrementalCapturePlan=await writeIncrementalCapturePlan(run,config.capturePlanDocument,incremental?.delta);
       if(incrementalCapturePlan)onboarding.incrementalCapturePlan=incrementalCapturePlan;
@@ -263,7 +270,7 @@ export function createWorkbench(root, dependencies = {}) {
   }
   async function reviewAfterChange(directory, context, language) {
     await context.update({stage:'ai-review'});
-    try { await ensureVerification(directory,context.signal);const review=await runAiVisualReview(directory,{...context,generate,language});return {review}; }
+    try { await ensureVerification(directory,context.signal);const review=await withIsolatedModelSession(context.cwd,isolatedCwd=>runAiVisualReview(directory,{...context,cwd:isolatedCwd,generate,language}));return {review}; }
     catch(error) { context.signal.throwIfAborted();await context.update({stage:'review-failed'});return {reviewError:error.message}; }
   }
   async function aiReview(input) {
@@ -271,7 +278,7 @@ export function createWorkbench(root, dependencies = {}) {
     return jobs.start({kind:'ai-review',runId:input.runId},async context=>{
       await assertExpectedStage(run.directory, input.expectedStage);
       await context.update({stage:'ai-review'});
-      try {await ensureVerification(run.directory,context.signal,{retry:true});return {runId:input.runId,review:await runAiVisualReview(run.directory,{...context,generate,language:input.language,costPolicy:input.costPolicy,retryReason:input.retryReason,retryOnProtocolChange:true,...(input.evidenceRetry?{evidenceRetry:input.evidenceRetry}:{})})};}
+      try {await ensureVerification(run.directory,context.signal,{retry:true});return {runId:input.runId,review:await withIsolatedModelSession(context.cwd,isolatedCwd=>runAiVisualReview(run.directory,{...context,cwd:isolatedCwd,generate,language:input.language,costPolicy:input.costPolicy,retryReason:input.retryReason,retryOnProtocolChange:true,...(input.evidenceRetry?{evidenceRetry:input.evidenceRetry}:{})}))};}
       finally {await publish(run.directory);}
     });
   }
@@ -281,7 +288,7 @@ export function createWorkbench(root, dependencies = {}) {
     return jobs.start({kind:'pattern-review',runId:input.runId},async context=>{
       await assertExpectedStage(run.directory,input.expectedStage);
       await context.update({stage:'pattern-review'});
-      const review=await runPatternReview(run.directory,{...context,repo:config.repo,source:input.source,generate,language:input.language});
+      const review=await withIsolatedModelSession(context.cwd,isolatedCwd=>runPatternReview(run.directory,{...context,cwd:isolatedCwd,repo:config.repo,source:input.source,generate,language:input.language}));
       await publish(run.directory);return {runId:input.runId,review};
     });
   }
@@ -503,10 +510,20 @@ export function createWorkbench(root, dependencies = {}) {
     const {store}=await projectMemoryRegistry(run,config.repo);
     if(!mutation){const records=await readRunMemoryExceptions(run),latest=new Map((records?.events||[]).map(event=>[event.principleId,event]));return (await store.list()).map(entry=>({...entry,runException:latest.get(entry.id)||null}));}
     if(input.action==='exception'){const result=await saveRunMemoryException(run.directory,input);await publish(run.directory);return result;}
+    if(input.action==='distill')return distillJudgmentMemoryCandidate(run,{ruleId:input.ruleId||null});
     if(input.action==='propose')return store.propose(run,input);
     if(input.action==='retire')return store.retire(input);
     if(input.action && input.action!=='decide')throw new Error('Unknown project memory action');
     return store.decide(input);
+  }
+  async function reviewCosts(runId) {
+    const run=await localRun(runId);
+    return reviewCostReport(run.directory);
+  }
+  async function reviewBudget(input) {
+    const run=await localRun(input.runId);
+    await configureReviewCosts(run.directory,input.policy||{},text(input.reason,'Budget reason',2000));
+    return reviewCostReport(run.directory);
   }
   async function withdrawDecision(input) {
     const run=await localRun(input.runId);
@@ -756,7 +773,7 @@ export function createWorkbench(root, dependencies = {}) {
     previewSessions.clear();
     jobs.close();
   }
-  return { siteHandoff, discoverPlan, confirmReviewPlan, inspectProject, prepareChangeRequest, advance, aiReview, patternReview, patternAdmit, attachment, jobs, localRun, state, history, foundationHistory, foundationWorkspace, memory, withdrawDecision, configure, bind, onboard, startPreview, stopManagedPreview, close, refreshReview: async (runId,{fullReview=false}={}) => onboard({configPath:(await configFor(await localRun(runId),{newSourceRevision:fullReview})).configPath,originRunId:runId,fullReview}), action, sourceChange, create };
+  return { siteHandoff, discoverPlan, confirmReviewPlan, inspectProject, prepareChangeRequest, advance, aiReview, patternReview, patternAdmit, attachment, jobs, localRun, state, history, foundationHistory, foundationWorkspace, memory, reviewCosts, reviewBudget, withdrawDecision, configure, bind, onboard, startPreview, stopManagedPreview, close, refreshReview: async (runId,{fullReview=false}={}) => onboard({configPath:(await configFor(await localRun(runId),{newSourceRevision:fullReview})).configPath,originRunId:runId,fullReview}), action, sourceChange, create };
 }
 function imageBytes(value) {
   if (!value) return null;
@@ -797,6 +814,7 @@ export function workbenchServicePlugin(root, dependencies = {}) {
         if(url.pathname==='/api/workbench/site-handoff')return reply(200,await service.siteHandoff(url.searchParams.get('id'),url.searchParams.get('digest')));
         if(url.pathname==='/api/workbench/directions')return reply(200,await directions.list());
         if (url.pathname.endsWith('/memory')) return reply(200,await service.memory({runId:url.searchParams.get('run')}));
+        if (url.pathname.endsWith('/review-costs')) return reply(200,await service.reviewCosts(url.searchParams.get('run')));
         if (url.pathname.endsWith('/foundation-history')) return reply(200,await service.foundationWorkspace(url.searchParams.get('run')));
         if (url.pathname.endsWith('/history')) return reply(200,await service.history(url.searchParams.get('run')));
         if (url.pathname.endsWith('/state')) return reply(200,await service.state(url.searchParams.get('run')));
@@ -822,6 +840,7 @@ export function workbenchServicePlugin(root, dependencies = {}) {
       if(url.pathname==='/api/workbench/pattern-review')return reply(200,await service.patternReview(input));
       if(url.pathname==='/api/workbench/pattern-admit')return reply(200,await service.patternAdmit(input));
       if(url.pathname==='/api/workbench/withdraw-judgment')return reply(200,await service.withdrawDecision(input));
+      if(url.pathname==='/api/workbench/review-budget')return reply(200,await service.reviewBudget(input));
       const actions={ '/api/workbench/discover-plan':()=>service.discoverPlan(input), '/api/workbench/confirm-review-plan':()=>service.confirmReviewPlan(input), '/api/workbench/inspect-project':()=>service.inspectProject(input), '/api/workbench/advance':()=>service.advance(input), '/api/workbench/directions/execute':()=>executeDirection(input), '/api/workbench/directions':()=>directions.save(input), '/api/workbench/ai-review':()=>service.aiReview(input), '/api/workbench/attachment':()=>service.attachment(input), '/api/workbench/refresh-review':()=>service.refreshReview(input.runId,{fullReview:input.fullReview===true}), '/api/workbench/preview/start':()=>service.startPreview(input.runId), '/api/workbench/preview/stop':()=>service.stopManagedPreview(input.runId), '/api/workbench/memory':()=>service.memory(input,true), '/api/workbench/configure':()=>service.configure(input), '/api/workbench/bind':()=>service.bind(input.runId,input.configPath), '/api/workbench/onboard':()=>service.onboard(input), '/api/workbench/action':()=>service.action(input), '/api/workbench/source':()=>service.sourceChange(input), '/api/workbench/create':()=>service.create(input), '/api/workbench/cancel':()=>service.jobs.cancel(input.id) };
       if(!actions[url.pathname])return reply(404,{error:'Unknown endpoint'});
       reply(200,await actions[url.pathname]());

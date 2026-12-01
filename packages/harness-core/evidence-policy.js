@@ -7,6 +7,8 @@ export function validateEvidencePolicy(policy) {
   switch (policy.kind) {
     case 'visual':
     case 'horizontal-overflow':
+    case 'broken-images':
+    case 'runtime-clean':
       if (fields('kind')) return;
       break;
     case 'node-syntax':
@@ -20,7 +22,7 @@ export function validateEvidencePolicy(policy) {
       )) return;
       break;
   }
-  throw Error('evidencePolicy must declare visual, node-syntax (file), button-name (selector and name), or horizontal-overflow.');
+  throw Error('evidencePolicy must declare visual, node-syntax (file), button-name (selector and name), horizontal-overflow, broken-images, or runtime-clean.');
 }
 
 export function evidenceLevel(policy) {

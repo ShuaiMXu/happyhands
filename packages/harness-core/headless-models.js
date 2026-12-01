@@ -6,13 +6,14 @@ import {diagnoseProduct} from './diagnose-product.js';
 import {runAiVisualReview} from './ai-review.js';
 import {runLocal} from './jobs.js';
 import {adaptModelLauncher,defaultModelAgent} from './model-adapters.js';
+import {withIsolatedModelSession} from './isolated-session.js';
 
 // Reuse the workbench's actual read-only model protocols, without its HTTP/UI service.
-export async function headlessModel({directory,phase,model,language='zh',generate=runLocal,agent=defaultModelAgent(),inspectCodex,maxModelCalls,resumeReview=false,costPolicy,retryReason,preflightOnly=false}){
+export async function headlessModel({directory,phase,model,language='zh',generate=runLocal,agent=defaultModelAgent(),inspectCodex,maxModelCalls,resumeReview=false,costPolicy,retryReason,preflightOnly=false,probeVision=false,prescreenUnchanged=false}){
  if(!['diagnosis','review'].includes(phase)||!['zh','en'].includes(language)||model!==undefined&&!/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,99}$/.test(model))throw Error('Invalid headless model options.');
- if(maxModelCalls!==undefined&&(phase!=='review'||!Number.isSafeInteger(maxModelCalls)||maxModelCalls<0))throw Error('Invalid review call budget.');
- if(phase!=='review'&&(resumeReview||costPolicy||preflightOnly))throw Error('Review recovery and cost policy cannot be applied to diagnosis implicitly.');
- const run=await loadRun(directory),cwd=join(run.directory,'model-attempts',phase+'-'+randomUUID());
+ if(maxModelCalls!==undefined&&(!Number.isSafeInteger(maxModelCalls)||maxModelCalls<0))throw Error('Invalid model call budget.');
+ if(phase!=='review'&&(resumeReview||probeVision||prescreenUnchanged))throw Error('Review recovery, vision probe and pixel prescreening apply to the review phase only.');
+ const run=await loadRun(directory),archiveDir=join(run.directory,'model-attempts',phase+'-'+randomUUID());
  const launch=adaptModelLauncher(generate,agent,{inspectCodex});
  const modelArgs=args=>model?[...args.slice(0,args.indexOf('--')<0?args.length:args.indexOf('--')),'-m',model,...(args.includes('--')?args.slice(args.indexOf('--')):[])]:args;
  const invoke=(command,args,options)=>launch(command,modelArgs(args),{...options,timeoutMs:20*60*1000});
@@ -21,7 +22,12 @@ export async function headlessModel({directory,phase,model,language='zh',generat
   return options=>call({...options,timeoutMs:20*60*1000});
  };
  invoke.visualCapability=(_model,cwd)=>launch.visualCapability(model,cwd);
+ const modelIdentity={adapter:agent==='codex'?'codex-exec':agent,model:model||'CLI-default-unresolved'};
  const resumeIdentity=resumeReview?await reviewRuntimeIdentity(model,directory,agent):null;
- if(phase==='review')return runAiVisualReview(directory,{cwd,generate:invoke,signal:new AbortController().signal,language,maxModelCalls,resumeIdentity,modelIdentity:{adapter:agent==='codex'?'codex-exec':agent,model:model||'CLI-default-unresolved'},costPolicy,retryReason,preflightOnly});
- return diagnoseProduct(directory,{strategy:'recorded',cwd,generate:invoke,language,modelFailure:'throw'});
+ return withIsolatedModelSession(archiveDir, cwd => {
+  if(phase==='review'){
+   return runAiVisualReview(directory,{cwd,generate:invoke,signal:new AbortController().signal,language,maxModelCalls,resumeIdentity,modelIdentity,costPolicy,retryReason,preflightOnly,probeVision,prescreenUnchanged});
+  }
+  return diagnoseProduct(directory,{strategy:'recorded',cwd,generate:invoke,language,modelFailure:'throw',costPolicy,maxModelCalls,preflightOnly,trackCosts:true,modelIdentity,retryReason});
+ });
 }

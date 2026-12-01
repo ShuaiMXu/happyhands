@@ -54,6 +54,14 @@ export async function loadProjectConfig(path) {
   const config = JSON.parse(await readFile(configPath, 'utf8'));
   if (config.version !== '0.1') throw new Error('Project config version must be 0.1.');
   for (const key of ['spec', 'repo']) if (!config[key]?.trim()) throw new Error(`Project config requires ${key}.`);
+  if (config.projectId !== undefined) {
+    if (typeof config.projectId !== 'string' || !/^[a-z0-9][a-z0-9._-]{2,63}$/.test(config.projectId)) {
+      throw new Error('projectId must be 3–64 lowercase letters, digits, dots, underscores or hyphens.');
+    }
+    if (config.projectIdConfirmed !== true) {
+      throw new Error('Explicitly set projectIdConfirmed: true to bind portable project memory across checkouts and prevent fork collisions.');
+    }
+  }
   // CLI onboarding must calculate the same source snapshot as workbench configuration.
   if(config.designSourcePaths!==undefined)config.designSources=await collectDesignSources(resolveFrom(base,config.repo),config.designSourcePaths);
   validateVerificationChecks(config.verificationChecks);
@@ -221,6 +229,7 @@ export function publicProjectConfig(config) {
     version: config.version,
     configPath: config.configPath,
     repo: config.repo,
+    ...(config.projectId ? { projectId: config.projectId, projectIdConfirmed: true } : {}),
     url: config.url,
     mode: config.mode,
     ...(config.designSources?.length?{designSources:config.designSources,designSourcePaths:config.designSourcePaths}:{}),

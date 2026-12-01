@@ -8,6 +8,7 @@ import {assertVisualReview} from './visual-review.js';
 import {assertCriterionFiles} from './criterion-source-evidence.js';
 import {designSystemContext} from '../skill-core/design-system.js';
 import {assertBrandAssessments} from '../skill-core/brand-review.js';
+import {assertUnchangedRegressionControls} from './unchanged-regression-control-proof.js';
 
 function context(run,review){
   const qa=review.skillId==='visual-qa-evaluator';
@@ -33,11 +34,12 @@ async function reviewManifest(run){
 }
 
 export async function bindVisualReview(run,review,path,expectedHashes={}){
+  await assertUnchangedRegressionControls(run,review);
   if(review.skillId==='visual-qa-evaluator'&&(review.reviewer?.type==='model'||review.brandAssessments))assertBrandAssessments(review,await designSystemContext(run));
   safeReviewPath({skillId:review.skillId,path});
   const bytes=await readVerificationFile(run.directory,path,1024*1024),reviewHash=verificationHash(bytes);
   if(JSON.stringify(JSON.parse(bytes))!==JSON.stringify(review))throw Error('Visual review artifact changed while saving.');
-  const referenced=[...review.screenshotRefs,...review.findings.flatMap(finding=>finding.screenshotRefs||[])];
+  const referenced=[...review.screenshotRefs,...review.findings.flatMap(finding=>finding.screenshotRefs||[]),...(review.unchangedRegressionControls||[]).flatMap(control=>[control.before,control.after])];
   const attachmentPaths=new Set();
   const allowed=new Set([...Object.values(run.manifest.captures||{}).flatMap(captureOriginals),...(run.manifest.verificationRecords||[]).flatMap(record=>record.images.map(image=>image.path))]);
   for(const attachment of run.manifest.reviewAttachments||[])if(review.attachmentRefs?.includes(attachment.id)){allowed.add(attachment.path);referenced.push(attachment.path,attachment.screenshot);attachmentPaths.add(attachment.path);attachmentPaths.add(attachment.screenshot);}
@@ -66,6 +68,7 @@ export async function readVisualReviewBinding(run,reference,{requireBound=false,
     if(sidecar)throw Error('Visual review binding reference is missing.');
     if(requireBound)throw Error('Visual review has no durable evidence binding; collect a fresh review.');
     const review=JSON.parse(await readVerificationFile(run.directory,reference.path,1024*1024));
+    await assertUnchangedRegressionControls(run,review);
     if(checkContext){assertVisualReview(review,await reviewManifest(run));await assertCriterionFiles(run,review);}
     if(review.skillId!==reference.skillId||review.verdict!==reference.verdict||JSON.stringify(review.reviewer)!==JSON.stringify(reference.reviewer)||review.reviewedAt!==reference.reviewedAt||(review.verificationDigest||null)!==(reference.verificationDigest||null))throw Error('Legacy visual review reference changed.');
     return {status:'legacy-unbound',review,record:null};
@@ -77,6 +80,7 @@ export async function readVisualReviewBinding(run,reference,{requireBound=false,
   const record=JSON.parse(raw),reviewBytes=await readVerificationFile(run.directory,reference.path,1024*1024);
   if(record.schemaVersion!=='0.1'||record.runId!==run.manifest.id||record.reviewPath!==reference.path||record.reviewHash!==verificationHash(reviewBytes)||!Array.isArray(record.originals)||!record.originals.length||record.originals.length>10000)throw Error('Visual review artifact changed or is not bound to this run.');
   const review=JSON.parse(reviewBytes);
+  await assertUnchangedRegressionControls(run,review);
   if(checkContext&&review.skillId==='visual-qa-evaluator'&&(review.reviewer?.type==='model'||review.brandAssessments))assertBrandAssessments(review,await designSystemContext(run));
   if(review.skillId!==reference.skillId||review.verdict!==reference.verdict||review.reviewedAt!==reference.reviewedAt||JSON.stringify(review.reviewer)!==JSON.stringify(reference.reviewer)||(review.verificationDigest||null)!==(reference.verificationDigest||null))throw Error('Visual review reference changed.');
   if(checkContext&&record.contextHash!==verificationHash(context(run,review)))throw Error('Visual review context changed; collect a fresh review.');
@@ -90,7 +94,7 @@ export async function readVisualReviewBinding(run,reference,{requireBound=false,
     if(typeof original.path!=='string'||paths.has(original.path)||!/^[a-f0-9]{64}$/.test(original.hash||''))throw Error('Invalid visual review original binding.');paths.add(original.path);
     if(checkOriginals&&verificationHash(await readVerificationFile(run.directory,original.path,24*1024*1024))!==original.hash)throw Error('Visual review original changed; capture and review again.');
   }
-  if(review.screenshotRefs.some(path=>!paths.has(path))||review.findings.some(finding=>(finding.screenshotRefs||[]).some(path=>!paths.has(path))))throw Error('Visual review evidence binding is incomplete.');
+  if(review.screenshotRefs.some(path=>!paths.has(path))||review.findings.some(finding=>(finding.screenshotRefs||[]).some(path=>!paths.has(path)))||(review.unchangedRegressionControls||[]).some(control=>!paths.has(control.before)||!paths.has(control.after)))throw Error('Visual review evidence binding is incomplete.');
   if(review.attempt){
     if(retryDepth>=32)throw Error('Review retry lineage exceeds its inspection bound.');
     const attempt=review.attempt,parent=(run.manifest.visualReviewHistory||[]).find(item=>item.path===attempt.previousReviewPath);

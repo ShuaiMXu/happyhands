@@ -53,13 +53,26 @@ async function checkSyntax(repo, file) {
   }
 }
 
-async function measurePage(page, policy) {
+async function measurePage(page, policy, telemetry) {
   if (policy.kind === 'horizontal-overflow') {
     const measurement = await page.evaluate(() => {
       const root = document.scrollingElement || document.documentElement;
       return {viewportWidth: root.clientWidth, contentWidth: root.scrollWidth};
     });
     return {...measurement, status: measurement.contentWidth > measurement.viewportWidth + 1 ? 'fail' : 'pass'};
+  }
+  if (policy.kind === 'broken-images') {
+    const brokenImages = await page.evaluate(() => [...document.images].filter(img => {
+      const rect = img.getBoundingClientRect(), style = getComputedStyle(img);
+      return rect.width > 0 && rect.height > 0 && style.visibility !== 'hidden' && style.display !== 'none' && (!img.complete || img.naturalWidth === 0);
+    }).map(img => img.getAttribute('src') || 'unknown-image').slice(0, 20));
+    return {brokenImages, status: brokenImages.length > 0 ? 'fail' : 'pass'};
+  }
+  if (policy.kind === 'runtime-clean') {
+    const runtime = telemetry ? telemetry.snapshot() : {pageErrors: [], consoleErrors: [], failedRequests: [], httpErrors: []};
+    const activeFailures = runtime.failedRequests.filter(item => !item.aborted);
+    const hasFailure = runtime.pageErrors.length > 0 || runtime.consoleErrors.length > 0 || activeFailures.length > 0 || runtime.httpErrors.length > 0;
+    return {...runtime, status: hasFailure ? 'fail' : 'pass'};
   }
   const target = page.locator(policy.selector);
   const buttons = page.getByRole('button');
@@ -95,7 +108,7 @@ async function checkRuntime({run, repo, original, url, phase}) {
     const capture = await captureBrowserPlan({
       plan, directory: join(run.directory, 'technical'), phase, sourceRoot: repo,
       channel: frozen.browser, signal: lifetime.signal,
-      measureRuntime: page => measurePage(page, run.manifest.evidencePolicy)
+      measureRuntime: (page, telemetry) => measurePage(page, run.manifest.evidencePolicy, telemetry)
     });
     if (preview.fingerprint !== await verificationPreviewFingerprint(url)) throw Error('Preview changed during technical verification.');
     lifetime.signal.throwIfAborted();

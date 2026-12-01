@@ -41,8 +41,11 @@ const commandOptions = new Map([
   ['capture', 'run phase url plan repo bind-evidence extract-design-system browser'],
   ['skills', ''],
   ['agents', ''],
-  ['model-diagnose', 'run model language agent'],
-  ['model-review', 'run model language agent max-model-calls max-total-calls max-input-tokens max-output-tokens resume-review retry-reason preflight-only'],
+  ['check', 'run url plan states browser repo fast'],
+  ['derive-routes', 'plan repo out'],
+  ['share', 'run state configuration out input'],
+  ['model-diagnose', 'run model language agent max-model-calls max-total-calls max-input-tokens max-output-tokens retry-reason preflight-only'],
+  ['model-review', 'run model language agent max-model-calls max-total-calls max-input-tokens max-output-tokens resume-review retry-reason preflight-only probe-vision prescreen-unchanged'],
   ['review-budget', 'run input reason'],
   ['review-costs', 'run'],
   ['review-reconcile', 'run input'],
@@ -173,8 +176,10 @@ pnpm harness skills
 pnpm harness agents
 pnpm harness experience --run DIRECTORY --phase context [--surface public-page|app-screen] [--step inspect|method|record] [--topic TOPIC]
 pnpm harness experience --run DIRECTORY --phase audit|decision --input FILE
-pnpm harness model-diagnose --run DIRECTORY [--model ID] [--language zh|en]
-pnpm harness model-review --run DIRECTORY [--model ID] [--language zh|en] [--max-model-calls N] [--resume-review true] [--max-total-calls N] [--max-input-tokens N] [--max-output-tokens N] [--retry-reason TEXT] [--preflight-only true]
+pnpm harness check --run DIRECTORY [--url URL] [--plan FILE] [--states ID1,ID2] [--repo DIRECTORY] [--browser chrome|msedge] [--fast true]
+pnpm harness derive-routes --plan FILE --repo DIRECTORY [--out FILE]
+pnpm harness model-diagnose --run DIRECTORY [--model ID] [--language zh|en] [--agent ID] [--max-model-calls N] [--max-total-calls N] [--max-input-tokens N] [--max-output-tokens N] [--preflight-only true]
+pnpm harness model-review --run DIRECTORY [--model ID] [--language zh|en] [--agent ID] [--max-model-calls N] [--resume-review true] [--max-total-calls N] [--max-input-tokens N] [--max-output-tokens N] [--retry-reason TEXT] [--preflight-only true] [--probe-vision true] [--prescreen-unchanged true]
 pnpm harness review-costs --run DIRECTORY
 pnpm harness review-budget --run DIRECTORY --input POLICY.json --reason TEXT
 pnpm harness review-reconcile --run DIRECTORY --input RECEIPT-REFERENCE.json
@@ -197,12 +202,13 @@ pnpm harness case-collect --run DIRECTORY
 pnpm harness case-list --run DIRECTORY [--query TEXT]
 pnpm harness case-admit --run DIRECTORY --id HASH --kind improved|preserved|regressed|withdrawn --reason TEXT [--tags comma,separated]
 pnpm harness memory-exception --run DIRECTORY --principle ID --hash CONTENT_HASH --decision exclude|apply --reason TEXT
-pnpm harness memory --run DIRECTORY --action list|propose|decide|retire|checks [--input FILE]
+pnpm harness memory --run DIRECTORY --action list|propose|decide|retire|checks|distill [--input FILE]
 pnpm harness status --run DIRECTORY
 pnpm harness next --run DIRECTORY [--authorized-finding FINDING_ID]
 pnpm harness report --run DIRECTORY [--out FILE]
 pnpm harness export --run DIRECTORY [--out DIRECTORY]
 pnpm harness compare --run DIRECTORY --state ID --configuration ID [--out DIRECTORY]
+pnpm harness share --run DIRECTORY --state ID --configuration ID [--input REDACT_CALLOUTS.json] [--out DIRECTORY]
 pnpm harness reindex [--out DIRECTORY]
 pnpm harness video collect --manifest FILE --out NEW_DIRECTORY [--ffmpeg PATH --ffprobe PATH]
 pnpm harness video review --run DIRECTORY --report FILE
@@ -258,6 +264,8 @@ finding, and evaluate reports deterministic render checks without claiming an im
     const {buildQuickstartInputs}=await import('../packages/harness-core/quickstart.js');
     const {execFile}=await import('node:child_process');const {promisify}=await import('node:util');
     const inputs=buildQuickstartInputs({repo:required(options,'repo'),url:required(options,'url'),task:required(options,'task'),name:options.name,request:options.request});
+    const {populateCapturePlanSourceEntries}=await import('../packages/skill-core/route-entries.js');
+    inputs.capturePlan=(await populateCapturePlanSourceEntries(inputs.capturePlan,inputs.config.repo)).plan;
     const outputRoot=runOutputRoot(options);
     const inputDirectory=join(dirname(outputRoot),'inputs',new Date().toISOString().replace(/[:.]/g,'-'));
     await mkdir(inputDirectory,{recursive:true});
@@ -284,7 +292,12 @@ finding, and evaluate reports deterministic render checks without claiming an im
     const outputRoot=runOutputRoot(options);await mkdir(outputRoot,{recursive:true});
     const run=await createRun({spec,url:config.url,outputRoot,mode:'review',
       experiencePolicy:level === 'visual' ? CURRENT_EXPERIENCE_POLICY : null, evidencePolicy:config.evidencePolicy});
-    await saveOnboarding(run.directory,{status:'ready',mode:'review',config:publicProjectConfig(config),repository,preview:{url:config.url,managed:level==='runtime'},viewports:DEFAULT_VIEWPORTS,completedAt:new Date().toISOString()});
+    const pubConfig=publicProjectConfig(config);
+    if(pubConfig.designSources?.length){
+      const {freezeLocalDesignSources}=await import('../packages/harness-core/design-sources.js');
+      pubConfig.designSources=await freezeLocalDesignSources(run.directory,config.repo,pubConfig.designSources);
+    }
+    await saveOnboarding(run.directory,{status:'ready',mode:'review',config:pubConfig,repository,preview:{url:config.url,managed:level==='runtime'},viewports:DEFAULT_VIEWPORTS,completedAt:new Date().toISOString()});
     console.log(run.directory);return;
   }
   if(command==='repair-scope'){
@@ -307,13 +320,22 @@ finding, and evaluate reports deterministic render checks without claiming an im
     const {verificationHash}=await import('../packages/harness-core/verification.js');result.provenance.rawInputBytesHash=verificationHash(inputBytes);result.provenance.normalizedOutputBytesHash=verificationHash(JSON.stringify(result.review,null,2)+'\n');
     const out=required(options,'out');await writeFile(out,JSON.stringify(result.review,null,2)+'\n',{flag:'wx'});await writeFile(out+'.provenance.json',JSON.stringify(result.provenance,null,2)+'\n',{flag:'wx'});console.log(JSON.stringify(result.provenance,null,2));return;
   }
+  if(command==='derive-routes'){
+    const {populateCapturePlanSourceEntries}=await import('../packages/skill-core/route-entries.js');
+    const {assertCapturePlan}=await import('../packages/harness-core/capture-state.js');
+    const plan=assertCapturePlan(JSON.parse(await readFile(resolve(required(options,'plan')),'utf8')));
+    const derived=await populateCapturePlanSourceEntries(plan,resolve(required(options,'repo')));
+    if(options.out)await writeFile(resolve(options.out),JSON.stringify(derived.plan,null,2)+'\n','utf8');
+    console.log(JSON.stringify(derived,null,2));return;
+  }
   if(['model-diagnose','model-review'].includes(command)){
     const {headlessModel}=await import('../packages/harness-core/headless-models.js');
     const costPolicy={};for(const [flag,key] of [['max-total-calls','maxCalls'],['max-input-tokens','maxInputTokens'],['max-output-tokens','maxOutputTokens']])if(options[flag]!==undefined){if(!/^(0|[1-9][0-9]*)$/.test(options[flag]))throw Error('Invalid '+flag+' budget.');costPolicy[key]=Number(options[flag]);}
-    if(options['preflight-only']!==undefined&&!['true','false'].includes(options['preflight-only']))throw Error('--preflight-only must be true or false.');
-    if(options['resume-review']!==undefined&&!['true','false'].includes(options['resume-review']))throw Error('--resume-review must be true or false.');
+    for(const boolFlag of ['preflight-only','resume-review','probe-vision','prescreen-unchanged']){
+      if(options[boolFlag]!==undefined&&!['true','false'].includes(options[boolFlag]))throw Error(`--${boolFlag} must be true or false.`);
+    }
     if(options['max-model-calls']!==undefined&&!/^(0|[1-9][0-9]*)$/.test(options['max-model-calls']))throw Error('--max-model-calls must be a nonnegative integer.');
-    console.log(JSON.stringify(await headlessModel({directory:required(options,'run'),phase:command==='model-diagnose'?'diagnosis':'review',model:options.model,...(options.agent?{agent:options.agent}:{}),language:options.language||'zh',...(options['max-model-calls']!==undefined?{maxModelCalls:Number(options['max-model-calls'])}:{}),resumeReview:options['resume-review']==='true',...(Object.keys(costPolicy).length?{costPolicy}:{}),retryReason:options['retry-reason'],preflightOnly:options['preflight-only']==='true'}),null,2));return;
+    console.log(JSON.stringify(await headlessModel({directory:required(options,'run'),phase:command==='model-diagnose'?'diagnosis':'review',model:options.model,...(options.agent?{agent:options.agent}:{}),language:options.language||'zh',...(options['max-model-calls']!==undefined?{maxModelCalls:Number(options['max-model-calls'])}:{}),resumeReview:options['resume-review']==='true',...(Object.keys(costPolicy).length?{costPolicy}:{}),retryReason:options['retry-reason'],preflightOnly:options['preflight-only']==='true',probeVision:options['probe-vision']==='true',prescreenUnchanged:options['prescreen-unchanged']==='true'}),null,2));return;
   }
   if (command === 'skills') {
     const skills = await loadRegistry();
@@ -397,8 +419,13 @@ finding, and evaluate reports deterministic render checks without claiming an im
       }
       const run = await createRun({ spec, url: config.url, outputRoot, mode: 'review', entry,
         experiencePolicy: CURRENT_EXPERIENCE_POLICY, evidencePolicy: config.evidencePolicy });
+      const pubConfig = publicProjectConfig(config);
+      if (pubConfig.designSources?.length) {
+        const {freezeLocalDesignSources} = await import('../packages/harness-core/design-sources.js');
+        pubConfig.designSources = await freezeLocalDesignSources(run.directory, config.repo, pubConfig.designSources);
+      }
       const base = {
-        status: 'capturing', mode: 'review', startedAt, config: publicProjectConfig(config), repository, preview,
+        status: 'capturing', mode: 'review', startedAt, config: pubConfig, repository, preview,
         viewports: DEFAULT_VIEWPORTS
       };
       await saveOnboarding(run.directory, base);
@@ -588,8 +615,33 @@ finding, and evaluate reports deterministic render checks without claiming an im
     await saveEvaluation(directory, evaluation);
     await printWorkbenchLink((await loadRun(directory)).manifest.id);
     process.stdout.write(JSON.stringify(evaluation, null, 2) + '\n');
+  } else if (command === 'check') {
+    if (options.fast !== undefined && !['true', 'false'].includes(options.fast)) throw Error('--fast must be true or false.');
+    const { runFastCheck } = await import('../packages/harness-core/fast-check.js');
+    const states = options.states ? options.states.split(',').map(s => s.trim()).filter(Boolean) : null;
+    const report = await runFastCheck({
+      directory,
+      url: options.url || null,
+      planPath: options.plan ? resolve(options.plan) : null,
+      states,
+      browser: options.browser || 'chrome',
+      repo: options.repo ? resolve(options.repo) : null
+    });
+    process.stdout.write(JSON.stringify(report, null, 2) + '\n');
+    if (report.status !== 'clean') process.exitCode = 1;
   } else if (command === 'compare') {
     console.log(JSON.stringify(await exportComparison({directory,state:required(options,'state'),configuration:required(options,'configuration'),outputRoot:options.out?resolve(options.out):undefined}),null,2));
+  } else if (command === 'share') {
+    const { exportShareBundle } = await import('../packages/harness-core/share.js');
+    const extra = options.input ? JSON.parse(await readFile(resolve(options.input), 'utf8')) : {};
+    console.log(JSON.stringify(await exportShareBundle({
+      directory,
+      state: required(options, 'state'),
+      configuration: required(options, 'configuration'),
+      outputRoot: options.out ? resolve(options.out) : undefined,
+      redactRects: extra.redactRects || [],
+      callouts: extra.callouts || []
+    }), null, 2));
   } else if (command === 'export') {
     const result = await exportRun({ directory, outputRoot: resolve(options.out || 'public/runs') });
     process.stdout.write(`Published run ${result.summary.id} to ${result.directory} (${result.files.length} files)
@@ -608,6 +660,9 @@ finding, and evaluate reports deterministic render checks without claiming an im
     if(action==='checks'){
       const {memoryChecks}=await import('../packages/harness-core/memory-checks.js');
       console.log(JSON.stringify(await memoryChecks(run),null,2));
+    }else if(action==='distill'){
+      const {distillJudgmentMemoryCandidate}=await import('../packages/harness-core/project-memory.js');
+      console.log(JSON.stringify(await distillJudgmentMemoryCandidate(run),null,2));
     }else if(action==='list')console.log(JSON.stringify(await registry.store.list(),null,2));
     else if(['propose','decide','retire'].includes(action)){
       const input=JSON.parse(await readFile(required(options,'input'),'utf8'));
