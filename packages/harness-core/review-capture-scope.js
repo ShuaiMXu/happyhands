@@ -24,4 +24,3 @@ export function scopeReviewCaptures(run) {
   const keys=new Set([...related,...scoped].map(({entry})=>JSON.stringify([entry.stateId,entry.configurationId])));
   return captures.filter(({entry})=>keys.has(JSON.stringify([entry.stateId,entry.configurationId])));
 }
-
