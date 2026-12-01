@@ -1,0 +1,52 @@
+.github/workflows/checks.yml
+  s_c3a809bd8a1ec1::t_90178765bf973c 30-31
+tests/remediation-phases.test.mjs
+  s_c3a809bd8a1ec1::t_b848786e673424 5,49,54-55,69-81,90,102
+tests/image-loading-browser.mjs
+  s_c3a809bd8a1ec1::t_90178765bf973c 1-62
+tests/unchanged-controls-review.test.mjs
+  s_c3a809bd8a1ec1::t_523a308a5a895a 99
+  s_c3a809bd8a1ec1::t_0e87e9768f9035 1-7,9-92,103-129,151-173
+  s_c3a809bd8a1ec1::t_dba9f8869b09ad 8,93-98,100-102,130-150
+packages/harness-core/browser.js
+  s_c3a809bd8a1ec1::t_a345bf2ee8f756 304-306
+packages/harness-core/unchanged-regression-controls.js
+  s_c3a809bd8a1ec1::t_7e5ffb777ee7dc 1-2,6-9,11-23,25-43
+  s_c3a809bd8a1ec1::t_523a308a5a895a 3-5,10,24
+packages/harness-core/ai-review.js
+  s_c3a809bd8a1ec1::t_523a308a5a895a 23-24,34,156,327
+packages/harness-core/unchanged-regression-control-proof.js
+  s_c3a809bd8a1ec1::t_75b2acd03691bc 15-16
+  s_c3a809bd8a1ec1::t_523a308a5a895a 1-14,17-29
+packages/harness-core/visual-review-binding.js
+  s_c3a809bd8a1ec1::t_523a308a5a895a 11
+  s_c3a809bd8a1ec1::t_7e5ffb777ee7dc 37,71,83
+packages/harness-core/visual-review.js
+  s_c3a809bd8a1ec1::t_7e5ffb777ee7dc 10,96,98-102
+tests/run-lock-fencing.test.mjs
+  s_c3a809bd8a1ec1::t_df74c6c9151339 130-218
+  s_c3a809bd8a1ec1::t_35ae01977c19f5 1-129
+packages/harness-core/store.js
+  s_c3a809bd8a1ec1::t_13afe519a620e5 244-248,250-253
+  s_c3a809bd8a1ec1::t_f48a8bf7c50d45 249
+  s_c3a809bd8a1ec1::t_f59f75faf7ffbf 135-137,422-426
+  s_c3a809bd8a1ec1::t_912a256e16ed73 19,315,319-323,376,409-421,427-430,441-443
+packages/harness-core/review-capture-scope.js
+  s_c3a809bd8a1ec1::t_8d7397af6d4fa2 1-27
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "6d4461d2d0fadffbcaea011e89d93e2dd4270cb0",
+  "prompts": {},
+  "sessions": {
+    "s_c3a809bd8a1ec1": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a1862f-3e9c-7361-a6d6-1894f0493907",
+        "model": "gpt-6.1-sol"
+      },
+      "human_author": "ShuaiMXu <49175785+ShuaiMXu@users.noreply.github.com>"
+    }
+  }
+}
