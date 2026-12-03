@@ -99,3 +99,35 @@ test('confirmed diagnosis cannot trigger project Skill execution or another mode
   }), /fresh review/);
   assert.deepEqual((await loadRun(input.directory)).manifest.skills, []);
 });
+
+test('repeated current diagnosis reuses verified output without another model call or ledger rewrite',async t=>{
+ const input=await fixture(t);let calls=0;
+ const generate=async(...args)=>{calls++;await completeModel(...args);};
+ const first=await diagnoseProduct(input.directory,{...input,generate,trackCosts:true});
+ const before=await readFile(join(input.directory,'diagnosis.json'),'utf8');
+ const ledger=(await loadRun(input.directory)).manifest.reviewCosts;
+ const second=await diagnoseProduct(input.directory,{...input,generate,trackCosts:true});
+ assert.equal(calls,1);
+ assert.deepEqual(second,JSON.parse(JSON.stringify(first)));
+ assert.equal(await readFile(join(input.directory,'diagnosis.json'),'utf8'),before);
+ assert.deepEqual((await loadRun(input.directory)).manifest.reviewCosts,ledger);
+});
+
+test('a failed explicit diagnosis retry cannot replace a valid saved diagnosis',async t=>{
+ const input=await fixture(t);
+ await diagnoseProduct(input.directory,{...input,generate:completeModel});
+ const before=await readFile(join(input.directory,'diagnosis.json'),'utf8');
+ await assert.rejects(diagnoseProduct(input.directory,{...input,retryReason:'Explicit synthetic retry',generate:async()=>{throw Error('Synthetic retry failed');}}),/Synthetic retry failed/);
+ assert.equal(await readFile(join(input.directory,'diagnosis.json'),'utf8'),before);
+});
+
+test('changed originals and authored observations block cached diagnosis before another model call',async t=>{
+ for(const change of ['original','observation']){
+  const input=await fixture(t);await diagnoseProduct(input.directory,{...input,generate:completeModel});
+  const before=await readFile(join(input.directory,'diagnosis.json'),'utf8');
+  if(change==='original')await writeFile(join(input.directory,'before/desktop.png'),'Changed original');
+  else{const path=join(input.directory,'experience.json'),spec=JSON.parse(await readFile(path));spec.evidence[0].observation+=' Additional observed fact.';await writeFile(path,JSON.stringify(spec));}
+  await assert.rejects(diagnoseProduct(input.directory,{...input,generate:async()=>assert.fail('Must not spend against changed inputs')}),/changed/);
+  assert.equal(await readFile(join(input.directory,'diagnosis.json'),'utf8'),before);
+ }
+});

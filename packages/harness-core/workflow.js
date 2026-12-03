@@ -47,7 +47,7 @@ function fromExecution(manifest, result) {
   }
   const qa = visualReviewFor(manifest, 'visual-qa-evaluator');
   if (!qa) return { ...result, stage: 'needs-visual-qa', next: 'attest --input VISUAL_QA.json' };
-  if (qa.verdict === 'needs-evidence') return { ...result, stage: 'visual-qa-needs-evidence', blocked: true, reason: 'Visual QA needs more evidence.', next: 'Start a new run with the missing states.' };
+  if (qa.verdict === 'needs-evidence') return { ...result, stage: 'visual-qa-needs-evidence', blocked: true, reason: 'Visual QA needs more evidence. Inspect the exact gap before choosing recovery.', next: 'Supplement source-bound evidence on this candidate when possible. Continue only for missing immutable primary captures or an actual product source correction.' };
   if (!manifest.judgment) return { ...result, stage: qa.verdict === 'fail' ? 'visual-qa-failed' : 'awaiting-judgment', blocked: qa.verdict === 'fail', reason: qa.verdict === 'fail' ? 'Independent Visual QA found an unresolved regression. Reject or submit new counter-evidence for independent re-review.' : null, next: 'judge' };
   return { ...result, stage: 'complete', next: null };
 }
