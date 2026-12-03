@@ -1,0 +1,28 @@
+packages/harness-core/finding-assessments.js
+  s_c3a809bd8a1ec1::t_7b5dd2056bde6b 4-9,21-22
+tests/finding-assessments.test.mjs
+  s_c3a809bd8a1ec1::t_8f05dbea1e3554 20,35-36,45,50-55,78
+  s_c3a809bd8a1ec1::t_1bd35a245e36bb 11,56-69
+  s_c3a809bd8a1ec1::t_7b5dd2056bde6b 37,70-77
+  s_c3a809bd8a1ec1::t_159cff82d47f29 79
+docs/finding-admission-policy.md
+  s_c3a809bd8a1ec1::t_7b5dd2056bde6b 23-24
+packages/harness-core/store.js
+  s_c3a809bd8a1ec1::t_7b5dd2056bde6b 7,1124
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "d37c5d0990df61444d2168277498bb2b5345d31f",
+  "prompts": {},
+  "sessions": {
+    "s_c3a809bd8a1ec1": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a1862f-3e9c-7361-a6d6-1894f0493907",
+        "model": "gpt-6.1-sol"
+      },
+      "human_author": "ShuaiMXu <49175785+ShuaiMXu@users.noreply.github.com>"
+    }
+  }
+}
