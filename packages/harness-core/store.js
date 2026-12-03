@@ -4,7 +4,7 @@ import {experienceFor,experienceRequired,EXPERIENCE_POLICY,supportedExperiencePo
 import {collectExperienceCase,admitExperienceCase,experienceCaseBrief} from './experience-cases.js';
 import {stageRemediation,readRemediation} from './remediation.js';
 import {isReportableFinding} from './finding-admission.js';
-import {readFindingAssessments,findingDiagnosisHash,assessmentVerdicts,requiresFindingAssessment,findingIsExcluded,findingIsAssessedDefect} from './finding-assessments.js';
+import {readFindingAssessments,findingDiagnosisHash,findingAssessmentContextHash,assessmentVerdicts,requiresFindingAssessment,findingIsExcluded,findingIsAssessedDefect} from './finding-assessments.js';
 import {designSourceBrief,designSourcesDigest,designSourceRefs,designSourceContext} from './design-sources.js';
 import {verifyBaselineDiagnosis} from './baseline-diagnosis-record.js';
 import {foundationRuleFields,foundationWithPatternAdmissions} from '../experience-core/foundation.js';
@@ -1121,7 +1121,7 @@ export async function saveFindingAssessment(directory,{findingId,verdict,note,ev
     if(prior?.verdict===verdict&&prior.note===note.trim()&&JSON.stringify(prior.evidenceRefs)===JSON.stringify(evidenceRefs))return prior;
     const item={findingId,verdict,note:note.trim(),evidenceRefs,authority:'operator',assessedAt:new Date().toISOString()};
     const previous=run.manifest.findingAssessments||null;
-    const record={version:'finding-assessments@1',runId:run.manifest.id,diagnosisHash:findingDiagnosisHash(diagnosis),assessments:[...assessments.filter(entry=>entry.findingId!==findingId),item],previous};
+    const record={version:'finding-assessments@1',runId:run.manifest.id,diagnosisHash:findingDiagnosisHash(diagnosis),contextHash:findingAssessmentContextHash(diagnosis),assessments:[...assessments.filter(entry=>entry.findingId!==findingId),item],previous};
     const bytes=JSON.stringify(record,null,2)+'\n',hash=verificationHash(bytes),path=`finding-assessments/${hash}.json`;
     if(record.assessments.length>200||Buffer.byteLength(bytes)>512*1024)throw Error('Finding assessment limit exceeded; no judgments were discarded.');
     await mkdir(join(directory,'finding-assessments'),{recursive:true});

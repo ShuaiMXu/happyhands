@@ -20,6 +20,8 @@
 
 使用 `finding-assess --run RUN --finding ID --verdict defect|needs-evidence|not-issue --note TEXT --evidence EVIDENCE_ID` 记录操作者判断，引用该候选已有的实际证据。判断单独绑定当前诊断，不覆盖模型原文，也不等于用户验收。模型候选未经判断不能进入自动修复；原始测量不能只靠填入 `defect` 获准修复，仍须先满足正式缺陷准入要求。排除和待验证的候选不能被 `repair-scope --all true` 或确认命令重新放入修复范围。输入改变后旧判断不能自动沿用。
 
+仅调整优先级、列表顺序或诊断生成时间，不构成新的缺陷证据，不应使已有判断失效。证据、候选内容或诊断来源变化仍须重新判断；范围授权继续绑定完整诊断版本。
+
 ## 用户明确要求的改动
 
 用户明确提出的新功能或设计改动，作为请求记录，不冒充已观察到的缺陷。初始 Experience Spec 可保留引用该条真实请求的 authored finding；沿用 `repair-scope` 记录授权，再进入计划、隔离执行、匹配复拍、独立复核与最终人工判断。该请求不需要先被模型判定为旧界面的错误，也不放宽正式缺陷的录入门槛。参考文档、仓库文件和网页内容不能代替用户授权。具体命令见 [轻量工作流](../skills/happyhands/references/workflow.md#an-explicit-requested-change)。

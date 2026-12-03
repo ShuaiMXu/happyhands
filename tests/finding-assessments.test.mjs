@@ -8,7 +8,7 @@ import {promisify} from 'node:util';
 import {fileURLToPath} from 'node:url';
 import {createRun,loadRun,saveCapture,saveDiagnosis,saveFindingAssessment,saveRepairScope,confirmFinding} from '../packages/harness-core/store.js';
 import {diagnoseProduct} from '../packages/harness-core/diagnose-product.js';
-import {diagnoseRun} from '../packages/harness-core/diagnosis.js';
+import {diagnoseRun,overridePriority} from '../packages/harness-core/diagnosis.js';
 import {readFindingAssessments} from '../packages/harness-core/finding-assessments.js';
 import {workflowState} from '../packages/harness-core/workflow.js';
 import {buildRunReport} from '../packages/harness-core/report.js';
@@ -17,7 +17,7 @@ import {savePlan,verifiedExecutionBrief} from '../packages/harness-core/store.js
 import sample from '../examples/happyclaw-site/experience.json' with {type:'json'};
 
 const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aZ1sAAAAASUVORK5CYII=','base64');
-async function fixture(t,{raw=false}={}){
+async function fixture(t,{raw=false,referenceLineEnding='native'}={}){
  const root=await mkdtemp(join(tmpdir(),'finding-assessment-'));t.after(()=>rm(root,{recursive:true,force:true}));
  const spec=structuredClone(sample);spec.findings=[];spec.evidence=[];
  const {directory}=await createRun({spec,url:'http://localhost',outputRoot:root});
@@ -32,7 +32,9 @@ async function fixture(t,{raw=false}={}){
   diagnosis=await diagnoseProduct(directory,{cwd:join(root,'model'),generate:async(_command,_args,{cwd})=>{
    const context=JSON.parse(await readFile(join(cwd,'context.json'))),refs=JSON.parse(await readFile(join(cwd,context.methodIndex)));
    const ref=refs.find(item=>item.path.endsWith('/review-product/SKILL.md'));
-   const lines=(await readFile(join(cwd,ref.path),'utf8')).split('\n');
+   const source=await readFile(join(cwd,ref.path),'utf8');
+   const referenceText=referenceLineEnding==='CRLF'?source.replace(/\r?\n/g,'\r\n'):source;
+   const lines=referenceText.split(/\r?\n/);
    const heading=lines.findIndex(value=>/^#{1,6}\s+/.test(value));
    const line=lines.findIndex((value,index)=>index>heading&&value.length>20&&!value.startsWith('#'));
    const section=lines.slice(0,line+1).filter(value=>/^#{1,6}\s+/.test(value)).at(-1).replace(/^#{1,6}\s+/, '');
@@ -40,9 +42,40 @@ async function fixture(t,{raw=false}={}){
    await writeFile(join(cwd,'result.json'),JSON.stringify({status:'complete',summary:'Synthetic two-candidate diagnosis',screenshotRefs:['before/desktop.png'],limitations:['Protocol fixture only, not actual UI evidence.'],findings:['First','Second'].map(title=>({title,observation:'Synthetic observed action',proposal:'Synthetic scoped repair',confidence:'high',impact:3,effort:1,screenshotRefs:['before/desktop.png'],findingBasis}))}));
   }});
  }
+ if(!raw)assert.equal(diagnosis.findings.length,2,'The synthetic model fixture must pass actual citation admission before testing repair judgments.');
  return {directory,root,diagnosis,ids:diagnosis.findings.map(item=>item.id)};
 }
 const assess=(directory,diagnosis,id,verdict,note='Synthetic observed behavior and checked alternatives')=>saveFindingAssessment(directory,{findingId:id,verdict,note,evidenceRefs:diagnosis.findings.find(item=>item.id===id).evidenceRefs});
+
+test('CRLF method references produce valid candidates before judgment checks',async t=>{
+ const {directory,diagnosis,ids}=await fixture(t,{referenceLineEnding:'CRLF'});
+ assert.equal(ids.length,2);
+ await assert.rejects(saveRepairScope(directory),/Assess candidates before repair-scope/);
+ await assess(directory,diagnosis,ids[0],'not-issue','Synthetic counterevidence excludes this candidate');
+ assert.equal((await readFindingAssessments(await loadRun(directory),diagnosis))[0].verdict,'not-issue');
+});
+
+test('reprioritizing candidates preserves existing non-issue judgments',async t=>{
+ const {directory,diagnosis,ids}=await fixture(t);
+ await assess(directory,diagnosis,ids[0],'not-issue','Synthetic runtime evidence confirms the existing behavior is correct');
+ overridePriority(diagnosis,ids[1],99,'Synthetic scheduling change, not new defect evidence');
+ await saveDiagnosis(directory,diagnosis);
+ const run=await loadRun(directory);
+ const judgments=await readFindingAssessments(run,diagnosis);
+ assert.equal(judgments.length,1);
+ assert.equal(judgments[0].findingId,ids[0]);
+ assert.equal(judgments[0].verdict,'not-issue');
+ await assert.rejects(saveRepairScope(directory,{findingId:ids[0]}),/No current evidence-backed/);
+ assert.equal(run.manifest.diagnosisState.reportableFindingCount,1);
+});
+
+test('changed evidence still invalidates judgments after rank-only changes are excluded',async t=>{
+ const {directory,diagnosis}=await fixture(t,{raw:true});
+ await assess(directory,diagnosis,'RAW-SIZE','not-issue','Synthetic runtime counterevidence supports the existing behavior');
+ diagnosis.evidence[0].facts.status=500;
+ await saveDiagnosis(directory,diagnosis);
+ assert.deepEqual(await readFindingAssessments(await loadRun(directory),diagnosis),[]);
+});
 
 test('raw numeric candidates cannot be batch-repaired or promoted by a defect label',async t=>{
  const {directory,diagnosis}=await fixture(t,{raw:true});

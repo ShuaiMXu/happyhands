@@ -1,6 +1,12 @@
 import {readVerificationFile,verificationHash} from './verification.js';
 
 export const findingDiagnosisHash=diagnosis=>verificationHash(JSON.stringify(diagnosis));
+// Scheduling metadata must not reopen an already rejected candidate. Keep the
+// full diagnosis hash for scope authorization, and bind judgments to its facts.
+export function findingAssessmentContextHash(diagnosis){
+ const {generatedAt,priorityOverrides,findings,...context}=diagnosis;
+ return verificationHash(JSON.stringify({...context,findings:findings.map(({priority,humanPriority,authoredPriority,...finding})=>finding).sort((a,b)=>a.id.localeCompare(b.id))}));
+}
 export const assessmentVerdicts=['defect','needs-evidence','not-issue'];
 
 // Operator judgments remain separate from original model output and human acceptance.
@@ -12,7 +18,8 @@ export async function readFindingAssessments(run,diagnosis){
  if(verificationHash(bytes)!==ref.hash)throw Error('Finding assessment record changed.');
  const record=JSON.parse(bytes);
  if(record.version!=='finding-assessments@1'||record.runId!==run.manifest.id||!Array.isArray(record.assessments)||record.assessments.length>200)throw Error('Invalid finding assessment record.');
- if(record.diagnosisHash!==findingDiagnosisHash(diagnosis))return [];
+ if(record.contextHash!==undefined&&!/^[a-f0-9]{64}$/.test(record.contextHash))throw Error('Invalid finding assessment context.');
+ if(record.contextHash?record.contextHash!==findingAssessmentContextHash(diagnosis):record.diagnosisHash!==findingDiagnosisHash(diagnosis))return [];
  const ids=new Set();
  for(const item of record.assessments){
   const finding=diagnosis.findings.find(f=>f.id===item.findingId);
