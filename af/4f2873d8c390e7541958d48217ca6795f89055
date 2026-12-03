@@ -1,0 +1,72 @@
+skills/happyhands/references/workflow.md
+  s_c3a809bd8a1ec1::t_2424307f1b59d3 19-20,27
+  s_c3a809bd8a1ec1::t_4afd6f843814cf 17-18
+  s_c3a809bd8a1ec1::t_2378af149b128a 28
+packages/harness-core/baseline-diagnosis.js
+  s_c3a809bd8a1ec1::t_04d38d3bb77097 91
+scripts/harness.mjs
+  s_c3a809bd8a1ec1::t_f896f33c2fd324 29,55,190,306-308,483-484
+packages/harness-core/finding-admission.js
+  s_c3a809bd8a1ec1::t_b9f6a2a70a819b 37
+packages/harness-core/ai-review.js
+  s_c3a809bd8a1ec1::t_04d38d3bb77097 110
+packages/harness-core/runner.js
+  s_c3a809bd8a1ec1::t_f896f33c2fd324 181
+docs/harness.md
+  s_c3a809bd8a1ec1::t_2424307f1b59d3 316-318
+  s_c3a809bd8a1ec1::t_d4d179d3bc6831 320
+  s_c3a809bd8a1ec1::t_e593a8c2125c81 319
+tests/continue-review.test.mjs
+  s_c3a809bd8a1ec1::t_d4d179d3bc6831 11-12,108-117
+  s_c3a809bd8a1ec1::t_75ca28bc55302a 118-119
+packages/harness-core/continue-review.js
+  s_c3a809bd8a1ec1::t_d4d179d3bc6831 39
+tests/diagnose-product.test.mjs
+  s_c3a809bd8a1ec1::t_8a4c6d2ceb02af 102-110,112-133
+  s_c3a809bd8a1ec1::t_04d38d3bb77097 111
+packages/harness-core/workflow.js
+  s_c3a809bd8a1ec1::t_f896f33c2fd324 50
+packages/harness-core/store.js
+  s_c3a809bd8a1ec1::t_b9f6a2a70a819b 7,609-610,1085,1094,1096,1100-1116,1118-1119,1122-1134,1182-1185
+  s_c3a809bd8a1ec1::t_3eeb8f2d7f04c7 1117,1120-1121
+  s_c3a809bd8a1ec1::t_550869e82b2d0a 1092,1099
+  s_c3a809bd8a1ec1::t_f896f33c2fd324 954,1145,1156-1157
+  s_c3a809bd8a1ec1::t_2424307f1b59d3 955-958
+packages/harness-core/export.js
+  s_c3a809bd8a1ec1::t_f0185afdaa4c4d 2,201-207
+tests/finding-assessments.test.mjs
+  s_c3a809bd8a1ec1::t_550869e82b2d0a 16,116-138
+  s_c3a809bd8a1ec1::t_6516816bea9be7 1-15,17-35,38-115,139
+  s_c3a809bd8a1ec1::t_04d38d3bb77097 36-37
+tests/primary-action.test.mjs
+  s_c3a809bd8a1ec1::t_550869e82b2d0a 25
+packages/harness-core/report.js
+  s_c3a809bd8a1ec1::t_550869e82b2d0a 66,70,197,257,279
+  s_c3a809bd8a1ec1::t_f0185afdaa4c4d 14,196,258
+packages/harness-core/next-command.js
+  s_c3a809bd8a1ec1::t_f896f33c2fd324 55,59-60,89-91
+packages/harness-core/finding-assessments.js
+  s_c3a809bd8a1ec1::t_b9f6a2a70a819b 1-24,29-37
+  s_c3a809bd8a1ec1::t_550869e82b2d0a 25-28
+docs/finding-admission-policy.md
+  s_c3a809bd8a1ec1::t_4afd6f843814cf 11-20
+  s_c3a809bd8a1ec1::t_2424307f1b59d3 21-22
+packages/harness-core/diagnose-product.js
+  s_c3a809bd8a1ec1::t_f0185afdaa4c4d 9-15,71-88,103-104
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "af4f2873d8c390e7541958d48217ca6795f89055",
+  "prompts": {},
+  "sessions": {
+    "s_c3a809bd8a1ec1": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a1862f-3e9c-7361-a6d6-1894f0493907",
+        "model": "gpt-6.1-sol"
+      },
+      "human_author": "ShuaiMXu <49175785+ShuaiMXu@users.noreply.github.com>"
+    }
+  }
+}
