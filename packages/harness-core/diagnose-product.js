@@ -6,6 +6,13 @@ import {executeSkill} from '../skill-core/runner.js';
 import {diagnoseBaseline} from './baseline-diagnosis.js';
 import {diagnoseRun} from './diagnosis.js';
 import {loadRun, runFilePath, saveDiagnosis} from './store.js';
+import {verifyBaselineDiagnosis,baselineHash} from './baseline-diagnosis-record.js';
+
+const diagnosisInputs=diagnosis=>JSON.stringify({
+ evidence:diagnosis.evidence.filter(item=>item.type!=='model-baseline-observation'),
+ findings:diagnosis.findings.filter(item=>!item.sources?.some(source=>source.id==='baseline-model-diagnosis')).map(({priority,humanPriority,...item})=>item).sort((a,b)=>a.id.localeCompare(b.id)),
+ experienceScore:diagnosis.experienceScore
+});
 
 function assertDiagnosisOpen(run) {
   if (run.manifest.confirmation || run.manifest.plan || run.manifest.execution) {
@@ -61,6 +68,24 @@ export async function diagnoseProduct(directory, {
     JSON.parse(await readFile(runFilePath(directory, item.path), 'utf8'))
   ));
   let diagnosis = diagnoseRun({run, skillResults});
+  let previousComplete=null;
+  if(run.manifest.diagnosis){
+    const bytes=await readFile(runFilePath(directory,run.manifest.diagnosis.path));
+    const previous=JSON.parse(bytes);
+    if(previous.modelDiagnosis?.status==='complete'){
+      if(run.manifest.diagnosis.hash&&baselineHash(bytes)!==run.manifest.diagnosis.hash)throw Error('Saved diagnosis changed; preserve and inspect the prior result before spending again.');
+      const verified=await verifyBaselineDiagnosis(run,previous);
+      if(!verified||verified.foundationChanged)throw Error('Baseline diagnosis context changed; inspect the changed inputs before requesting a new diagnosis.');
+      if(diagnosisInputs(previous)!==diagnosisInputs(diagnosis))throw Error('Diagnosis inputs changed; inspect the changed observations or Skill results before requesting a new diagnosis.');
+      previousComplete=previous;
+      if(!preflightOnly&&!retryReason?.trim()){
+        await verifySource?.();
+        signal.throwIfAborted();
+        await onProgress?.({stage:'diagnosis-reused',reason:'Verified current baseline diagnosis reused without another model call.'});
+        return previous;
+      }
+    }
+  }
   if (preflightOnly) {
     return diagnoseBaseline(directory, diagnosis, {
       cwd, generate, signal, language, costPolicy, maxModelCalls, preflightOnly: true, trackCosts, modelIdentity, retryReason
@@ -75,6 +100,8 @@ export async function diagnoseProduct(directory, {
     });
   } catch (error) {
     signal.throwIfAborted();
+    // Failed explicit retries retain the verified result and their own attempt records.
+    if(previousComplete)throw error;
     modelError = error;
     diagnosis = diagnoseRun({run, skillResults});
     diagnosis.modelDiagnosis = {

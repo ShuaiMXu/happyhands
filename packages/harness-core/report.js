@@ -11,6 +11,7 @@ import {createHash} from 'node:crypto';
 import {extname, join, resolve} from 'node:path';
 import {loadRun, saveDiagnosisReport} from './store.js';
 import {isReportableFinding} from './finding-admission.js';
+import {readFindingAssessments,findingIsExcluded,findingIsAssessedDefect} from './finding-assessments.js';
 import {captureEntries} from './capture-state.js';
 import {matchedCriterionStates} from './criterion-evidence.js';
 import {criterionSourceChanges} from './criterion-source-evidence.js';
@@ -62,12 +63,11 @@ function figure(image, caption) {
   return `<figure><img alt="${escapeHtml(caption)}" src="${image.src}"><figcaption>${escapeHtml(caption)} · ${escapeHtml(image.path)}<br><code>${escapeHtml(image.hash.slice(0, 16))}…</code> ${image.bytes ? `${Math.round(image.bytes / 1024)} KB` : ''}</figcaption></figure>`;
 }
 
-function findingsTable(diagnosis) {
-  const findings = (diagnosis?.findings || []).filter(isReportableFinding);
+function findingsTable(findings,confirmation) {
   if (!findings.length) return '<p class="muted">No reportable repair candidates were recorded for this captured scope.</p>';
   const rows = findings.map(finding => `<tr>
     <td><strong>${escapeHtml(finding.title)}</strong><br><span class="muted">${escapeHtml(finding.id)}</span></td>
-    <td>${escapeHtml(finding.verificationStatus)}</td>
+    <td>${escapeHtml(confirmation?.verdict==='supported'&&confirmation.findingId===finding.id?'supported':finding.verificationStatus)}</td>
     <td>${Number(finding.priority).toFixed(1)}</td>
     <td>${escapeHtml(finding.proposal || '')}</td>
   </tr>`).join('');
@@ -193,6 +193,8 @@ export async function buildRunReport({directory, outputPath} = {}) {
     catch (error) { if (error.code !== 'ENOENT') throw error; }
   }
   const project = run.spec.project || {};
+  const assessments=diagnosis?await readFindingAssessments(run,diagnosis):[];
+  const reportFindings=(diagnosis?.findings||[]).filter(item=>!findingIsExcluded(item,assessments)&&(isReportableFinding(item)||findingIsAssessedDefect(item,assessments)||manifest.confirmation?.verdict==='supported'&&manifest.confirmation.authority!=='user-delegated'&&manifest.confirmation.findingId===item.id));
   const title = project.name || manifest.id;
   const images = await imageRows(run);
   const trace = technicalWorkflow(manifest, {}) ? technicalTrace(manifest) : await visualTrace(run);
@@ -252,7 +254,8 @@ ${trace}
 ${regressions.length ? `<h2>Historical regression checks</h2><dl>${regressions.map(row=>`<dt>${escapeHtml(row.failureClass || row.id)}</dt><dd>${escapeHtml([row.status,row.result,row.reason].filter(Boolean).join(' · '))}${row.evidence?.path ? ` · ${escapeHtml(row.evidence.path)}` : ''}</dd>`).join('')}</dl>` : ''}
 ${manifest.technicalEvidence ? `<h2>Technical verification</h2><pre>${escapeHtml(JSON.stringify(manifest.technicalEvidence, null, 2))}</pre>` : ''}
 <h2>Findings</h2>
-${findingsTable(diagnosis)}
+${findingsTable(reportFindings,manifest.confirmation)}
+${assessments.length?`<h2>Candidate judgments</h2><p>Operator assessments against the bound diagnosis; not human acceptance. Original diagnosis output remains retained.</p><dl>${assessments.map(item=>`<dt>${escapeHtml(item.findingId)} · ${escapeHtml(item.verdict)}</dt><dd>${escapeHtml(item.note)} · evidence: ${escapeHtml(item.evidenceRefs.join(', '))}</dd>`).join('')}</dl>`:''}
 
 <h2>Screenshots</h2>
 ${images}
@@ -273,5 +276,5 @@ ${images}
     await saveDiagnosisReport(directory, {html, diagnosisHash:manifest.diagnosisState.hash});
     if (target !== join(run.directory, 'report.html')) await writeFile(target, html, 'utf8');
   } else await writeFile(target, html, 'utf8');
-  return {path: target, bytes: Buffer.byteLength(html), findings: (diagnosis?.findings || []).filter(isReportableFinding).length, images: (html.match(/data:image\//g) || []).length};
+  return {path: target, bytes: Buffer.byteLength(html), findings:reportFindings.length, images: (html.match(/data:image\//g) || []).length};
 }

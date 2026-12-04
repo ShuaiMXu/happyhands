@@ -36,6 +36,7 @@ export async function continueReview({directory,configPath,outputRoot,reason}){
   return withRunLock(directory,async()=>{
     const parent=await loadRun(directory);
     if(parent.manifest.mode!=='review'||!parent.manifest.captures.before)throw Error('Continue an existing captured review; use start for a new task.');
+    if(parent.manifest.executionContext&&!parent.manifest.execution)throw Error('The existing executor has not recorded completion. Inspect its retained worktree, log and receipts; recover that execution or report the incomplete result before continuing. Do not start another diagnosis to bypass unfinished execution.');
     if(parent.manifest.judgment?.decision==='accept'&&!parent.manifest.judgmentWithdrawal)throw Error('This review is already accepted. Use start for a new task.');
     const parentRepo=parent.manifest.onboarding?.repository?.root;
     if(!parentRepo||await commonRepository(parentRepo)!==await commonRepository(config.repo))throw Error('Continuation must use a checkout of the same Git repository.');

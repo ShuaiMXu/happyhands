@@ -8,7 +8,8 @@ import {createServer} from 'node:http';
 import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 import sample from '../examples/happyclaw-site/experience.json' with {type:'json'};
-import {createRun,loadRun,saveCapture,saveOnboarding} from '../packages/harness-core/store.js';
+import {createRun,loadRun,saveCapture,saveOnboarding,confirmFinding,savePlan,beginExecutionContext} from '../packages/harness-core/store.js';
+import {projectMemoryDigest} from '../packages/harness-core/project-memory.js';
 import {continueReview,continuationBrief} from '../packages/harness-core/continue-review.js';
 import {publicExecutionBrief} from '../packages/harness-core/export.js';
 import {inspectRepository} from '../packages/harness-core/onboard.js';
@@ -102,6 +103,18 @@ test('continuation retains cumulative review costs and policy without resetting 
 test('uncertain model execution cannot be escaped by creating a continuation',async t=>{
  const f=await fixture(t);const {reserveReviewCall,settleReviewCall}=await import('../packages/harness-core/review-costs.js');const id=await reserveReviewCall(f.parent.directory,{key:'3'.repeat(64),stage:'regional'});await settleReviewCall(f.parent.directory,id,{outcome:'uncertain'});
  await assert.rejects(continueReview({...f,directory:f.parent.directory}),/Reconcile pending or uncertain/);
+});
+
+test('unfinished execution cannot be escaped through a fresh diagnosis round',async t=>{
+ const f=await fixture(t),directory=f.parent.directory;
+ await confirmFinding(directory,'F1','supported','Synthetic confirmed task only');
+ await savePlan(directory,'F1');
+ const run=await loadRun(directory);
+ await beginExecutionContext(directory,f.repo,projectMemoryDigest(run.manifest.plan));
+ const before=await readFile(join(directory,'run.json'),'utf8');
+ await assert.rejects(continueReview({...f,directory}),/executor has not recorded completion/);
+ assert.equal(await readFile(join(directory,'run.json'),'utf8'),before);
+ await assert.rejects(readFile(join(directory,'continuation-next.json')),{code:'ENOENT'});
 });
 
 // Large snapshots remain complete; fixture-only data is never real review evidence.
