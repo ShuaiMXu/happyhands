@@ -51,14 +51,17 @@ export function nextCliCommand(state, manifest, directory, {pendingSelf = false,
       return {actor:'agent', before:state.reason, steps:[step(['report', ...run(directory)])]};
     case 'diagnosis-needs-evidence':
       return {actor:'agent', before:state.reason, steps:[], alternatives:[step(['model-diagnose', ...run(directory)]), step(['report', ...run(directory)])]};
-    case 'awaiting-confirmation':
+    case 'awaiting-confirmation': {
+      const pending=authorizedFinding?(authorizedFinding.assessmentRequired?[authorizedFinding]:[]):state.assessmentCandidates??manifest.diagnosisState?.assessmentCandidates??[];
+      if(pending.length)return {actor:'agent',before:'Authorization does not establish a defect. Reproduce these candidates against the existing baseline, check counterevidence and record defect, needs-evidence or not-issue. Do not rerun diagnosis to force agreement.',steps:pending.map(item=>({...step(['finding-assess',...run(directory),'--finding',item.id,'--verdict','VERDICT','--note','NOTE','--evidence',item.evidenceId||'EVIDENCE_ID'],{VERDICT:'defect only with actual defect proof; otherwise needs-evidence or not-issue',NOTE:'observed behavior, task impact and checked normal design alternatives',...(!item.evidenceId?{EVIDENCE_ID:'actual diagnosis evidence belonging to this candidate'}:{})}),findingId:item.id}))};
       if (authorizedFinding) return {actor: 'agent', steps: [
         step(['repair-scope', ...run(directory), '--finding', authorizedFinding.id, '--diagnosis-hash', authorizedFinding.diagnosisHash])
       ]};
-      return {actor: 'user', ask: 'Show the user the diagnosed candidates and ask which to repair. Record only what they authorise.', steps: [
-        step(['repair-scope', ...run(directory), '--finding', 'FINDING_ID'], {FINDING_ID: 'candidate the user chose, or replace --finding with --all true'}),
+      return {actor: 'user', before:'Assess model and measurement candidates with finding-assess before repair. needs-evidence and not-issue candidates cannot enter the repair scope. Explicit authored requests retain their own path.',ask: 'Show the user the assessed candidates and ask which to repair. Record only what they authorise.', steps: [
+        step(['repair-scope', ...run(directory), '--finding', 'FINDING_ID'], {FINDING_ID: 'assessed candidate the user chose; --all true includes only qualified candidates and rejects unresolved model candidates'}),
         step(['confirm', ...run(directory), '--finding', 'FINDING_ID', '--verdict', 'supported', '--note', 'NOTE'], {FINDING_ID: 'reproduced finding', NOTE: 'what you observed in the current page'})
       ], chooseOne: true};
+    }
     case 'needs-design-decision':
       return {actor: 'agent', steps: [
         step(['experience', ...run(directory), '--phase', 'context']),
@@ -85,7 +88,9 @@ export function nextCliCommand(state, manifest, directory, {pendingSelf = false,
     }
     case 'specialist-verification-failed':
     case 'verification-invalid':
-      return {actor: 'agent', steps: [], alternatives: [step(['report', ...run(directory)])]};
+      return {actor: 'agent', before:'Inspect the failed check first: distinguish a product defect, missing evidence and a check/harness fault. With unchanged captured source, rerun only the affected verification using the existing config and retain prior results. A new diagnosis is not recovery for a failed check. If product source must change after capture, use a continuation; otherwise report the unresolved limitation.',steps: [], alternatives: [step(['report', ...run(directory)])]};
+    case 'visual-qa-needs-evidence':
+      return {actor:'agent',before:'Identify the exact missing evidence. Keep the same candidate and completed diagnosis when source-bound supplemental evidence can resolve it; use the supported counter-evidence review, retaining the previous failure. Missing immutable primary captures or a product source correction require a continuation. Do not reroll diagnosis or reimplement unchanged code.',steps:[],alternatives:[step(['report',...run(directory)])]};
     case 'needs-visual-qa': {
       const review = ['model-review', ...run(directory)];
       const needsCeiling = manifest.experiencePolicy === CURRENT_EXPERIENCE_POLICY && reviewCallCeiling === undefined;

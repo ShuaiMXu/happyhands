@@ -1,4 +1,5 @@
 import {reviewCostReport} from './review-costs.js';
+import {readFindingAssessments} from './finding-assessments.js';
 import {reviewOutcomes} from './review-outcomes.js';
 import {readRemediation,remediationExportFiles} from './remediation.js';
 import {verifyBaselineDiagnosis} from './baseline-diagnosis-record.js';
@@ -197,6 +198,13 @@ export async function exportRun({ directory, outputRoot, allowPendingBootstrap =
   let staleModelDiagnosis=null;
   if(run.manifest.diagnosis){
     const diagnosis=JSON.parse(await readFile(join(run.directory,run.manifest.diagnosis.path),'utf8'));
+    await readFindingAssessments(run,diagnosis);
+    if(run.manifest.findingAssessments){
+      const ref=run.manifest.findingAssessments;
+      const bytes=await readFile(join(run.directory,ref.path));
+      await mkdir(dirname(join(target,ref.path)),{recursive:true});
+      await writeFile(join(target,ref.path),bytes);copied.push(ref.path);
+    }
     const model=await verifyBaselineDiagnosis(run,diagnosis,{current:false});
     if(model?.foundationChanged){staleModelDiagnosis=structuredClone(diagnosis);staleModelDiagnosis.modelDiagnosis={...diagnosis.modelDiagnosis,status:'needs-evidence',summary:'Design Foundation changed after this diagnosis; rerun diagnosis before confirming model findings.',limitations:[...diagnosis.modelDiagnosis.limitations,'These model observations refer to the previous Foundation snapshot.']};for(const item of staleModelDiagnosis.findings)if(item.sources?.some(source=>source.id==='baseline-model-diagnosis')){item.verificationStatus='stale-candidate';item.priority=0;}}
     if(model){await mkdir(join(target,'baseline-diagnosis'),{recursive:true});await writeFile(join(target,diagnosis.modelDiagnosis.path),model.bytes);copied.push(diagnosis.modelDiagnosis.path);for(const file of model.skillFiles){await mkdir(dirname(join(target,file.path)),{recursive:true});await writeFile(join(target,file.path),file.bytes);copied.push(file.path);}}

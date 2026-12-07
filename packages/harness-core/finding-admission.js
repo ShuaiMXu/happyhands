@@ -34,6 +34,7 @@ export function isReportableFinding(finding){
  if(finding.verificationStatus==='stale-candidate')return false;
  if(finding.verificationStatus==='supported')return true;
  if((finding.sources||[]).some(source=>source.type==='model'||source.type==='skill'))return finding.findingBasis?.policyVersion===FINDING_POLICY_VERSION&&finding.findingBasis.kind==='defect';
+ if(finding.verificationStatus==='review-target')return false;
  return finding.id!=='AUTOMATIC_REPAIR';
 }
 export function methodCitationSource(path,content,ownedOnly=false){

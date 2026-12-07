@@ -26,6 +26,7 @@ import { executeSkill, loadRegistry } from '../packages/skill-core/runner.js';
 import { extractFoundationInventory } from '../packages/skill-core/foundation-inventory.js';
 import {captureWithDesignSystem} from '../packages/harness-core/design-system.js';
 import {saveRepairScope} from '../packages/harness-core/store.js';
+import {saveFindingAssessment} from '../packages/harness-core/store.js';
 
 import {CURRENT_EXPERIENCE_POLICY,experienceContext,saveExperienceRecord} from '../packages/harness-core/experience-orchestration.js';
 
@@ -51,6 +52,7 @@ const commandOptions = new Map([
   ['review-reconcile', 'run input'],
   ['review-normalize', 'run input out'],
   ['repair-scope', 'run finding all diagnosis-hash'],
+  ['finding-assess', 'run finding verdict note evidence'],
   ['skill', 'run skill repo'],
   ['diagnose', 'run rubric'],
   ['prioritize', 'run finding priority reason'],
@@ -185,6 +187,7 @@ pnpm harness review-budget --run DIRECTORY --input POLICY.json --reason TEXT
 pnpm harness review-reconcile --run DIRECTORY --input RECEIPT-REFERENCE.json
 pnpm harness review-normalize --run DIRECTORY --input REVIEW.json --out NEW.json
 pnpm harness repair-scope --run DIRECTORY (--finding ID | --all true) [--diagnosis-hash SHA256]
+pnpm harness finding-assess --run DIRECTORY --finding ID --verdict defect|needs-evidence|not-issue --note TEXT --evidence EVIDENCE_ID
 pnpm harness skill --run DIRECTORY --skill ID [--repo DIRECTORY]
 pnpm harness diagnose --run DIRECTORY [--rubric FILE]
 pnpm harness prioritize --run DIRECTORY --finding ID --priority NUMBER --reason TEXT
@@ -299,6 +302,9 @@ finding, and evaluate reports deterministic render checks without claiming an im
     }
     await saveOnboarding(run.directory,{status:'ready',mode:'review',config:pubConfig,repository,preview:{url:config.url,managed:level==='runtime'},viewports:DEFAULT_VIEWPORTS,completedAt:new Date().toISOString()});
     console.log(run.directory);return;
+  }
+  if(command==='finding-assess'){
+    console.log(JSON.stringify(await saveFindingAssessment(required(options,'run'),{findingId:required(options,'finding'),verdict:required(options,'verdict'),note:required(options,'note'),evidenceRefs:[required(options,'evidence')]}),null,2));return;
   }
   if(command==='repair-scope'){
     if(Boolean(options.finding)===(options.all==='true')||options.all!==undefined&&options.all!=='true')throw Error('Explicitly choose --finding ID or --all true within the user-authorized repair scope.');
@@ -474,8 +480,8 @@ finding, and evaluate reports deterministic render checks without claiming an im
     if (options['authorized-finding'] !== undefined) {
       if (state.stage !== 'awaiting-confirmation') throw Error('--authorized-finding is only for the current unconfirmed diagnosis.');
       const id = required(options,'authorized-finding');
-      const {diagnosisHash} = await readRepairCandidates(run, id);
-      authorizedFinding = {id, diagnosisHash};
+      const {diagnosisHash,unassessed,selected} = await readRepairCandidates(run, id,{allowUnassessed:true});
+      authorizedFinding = {id, diagnosisHash,assessmentRequired:unassessed.length>0,evidenceId:selected[0].evidenceRefs[0]};
     }
     await printWorkbenchLink(manifest.id, state.stage);
     const { nextCliCommand } = await import('../packages/harness-core/next-command.js');

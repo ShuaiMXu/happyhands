@@ -1,5 +1,7 @@
 // Interface copy only; imported evidence is retained verbatim.
 export const messages = {
+"核实候选问题":["核实候选问题","Assess candidates"],
+"先由代理核实候选并记录判断，再修复成立的问题。查看本轮继续命令。":["先由代理核实候选并记录判断，再修复成立的问题。查看本轮继续命令。","Have the agent assess candidates before repairing confirmed defects. View the commands for this review."],
 "开始体验审阅":["开始体验审阅","Start experience audit"],
 "先检查原图和用户任务，再由代理记录体验审阅。查看本轮继续命令。":["先检查原图和用户任务，再由代理记录体验审阅。查看本轮继续命令。","Inspect the originals and user task, then have the agent record the experience audit. View the commands for this review."],
 "记录设计决策":["记录设计决策","Record design decision"],

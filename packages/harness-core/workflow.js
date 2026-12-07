@@ -47,7 +47,7 @@ function fromExecution(manifest, result) {
   }
   const qa = visualReviewFor(manifest, 'visual-qa-evaluator');
   if (!qa) return { ...result, stage: 'needs-visual-qa', next: 'attest --input VISUAL_QA.json' };
-  if (qa.verdict === 'needs-evidence') return { ...result, stage: 'visual-qa-needs-evidence', blocked: true, reason: 'Visual QA needs more evidence.', next: 'Start a new run with the missing states.' };
+  if (qa.verdict === 'needs-evidence') return { ...result, stage: 'visual-qa-needs-evidence', blocked: true, reason: 'Visual QA needs more evidence. Inspect the exact gap before choosing recovery.', next: 'Supplement source-bound evidence on this candidate when possible. Continue only for missing immutable primary captures or an actual product source correction.' };
   if (!manifest.judgment) return { ...result, stage: qa.verdict === 'fail' ? 'visual-qa-failed' : 'awaiting-judgment', blocked: qa.verdict === 'fail', reason: qa.verdict === 'fail' ? 'Independent Visual QA found an unresolved regression. Reject or submit new counter-evidence for independent re-review.' : null, next: 'judge' };
   return { ...result, stage: 'complete', next: null };
 }
@@ -82,7 +82,12 @@ export function workflowState(manifest) {
     const delivered = manifest.diagnosisState.reportDelivered;
     return {...result, stage:delivered ? 'complete' : 'needs-diagnosis-report', completionKind:'diagnosis', next:delivered ? null : 'report', reason:'No reportable repair candidates were found in the captured scope. Diagnostic completion does not establish a quality pass or human acceptance.'};
   }
-  if (!manifest.confirmation) return { ...result, stage: 'awaiting-confirmation', blocked: true, reason: 'Diagnosis is ready. Request automatic repair; final acceptance remains with the user.', next: 'repair' };
+  if (!manifest.confirmation) {
+    const assessmentCandidates=manifest.diagnosisState?.assessmentCandidates||[];
+    return { ...result, stage:'awaiting-confirmation', assessmentCandidates, blocked:true,
+      reason:assessmentCandidates.length?'Assess the current candidates before selecting repair scope.':'Diagnosis is ready. Request automatic repair; final acceptance remains with the user.',
+      next:assessmentCandidates.length?'finding-assess':'repair' };
+  }
   if (manifest.confirmation.verdict === 'stale') return { ...result, stage: 'finding-stale', blocked: true, reason: 'The selected finding no longer matches the baseline.', next: 'Start a new diagnosis or run.' };
   if(['task-design-review@1','task-design-review@2'].includes(manifest.experiencePolicy)&&!manifest.designDecision)return {...result,stage:'needs-design-decision',next:'experience --phase context, then experience --phase decision --input FILE'};
   if (!manifest.plan) return { ...result, stage: 'needs-plan', next: 'plan' };
