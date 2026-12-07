@@ -1,0 +1,110 @@
+tests/agent-context-policy.test.mjs
+  s_c3a809bd8a1ec1::t_576a1508e3e515 1-13,15-17
+  s_c3a809bd8a1ec1::t_42d3cd7527a667 14
+audit/agent-text/environment.json
+  s_c3a809bd8a1ec1::t_21a631ea54842c 16
+  s_c3a809bd8a1ec1::t_c315475078c5f9 1-15,17
+audit/agent-text/runtime-text-inventory.json
+  s_c3a809bd8a1ec1::t_5de4a8a40bb959 1
+skills/happyhands/references/workflow.md
+  s_c3a809bd8a1ec1::t_0dc3b57d009eff 3,5,9,13,15
+tests/context-judgments.test.mjs
+  s_c3a809bd8a1ec1::t_1e7767794c138b 1-12
+scripts/context-audit/enforce.mjs
+  s_c3a809bd8a1ec1::t_576a1508e3e515 6,14-16
+  s_c3a809bd8a1ec1::t_245b6d2dcd8df1 5,7-10,12-13,17,19-21
+  s_c3a809bd8a1ec1::t_42d3cd7527a667 11
+  s_c3a809bd8a1ec1::t_1e7767794c138b 33
+  s_c3a809bd8a1ec1::t_488198437f51a0 18
+scripts/context-audit/scorecard.mjs
+  s_c3a809bd8a1ec1::t_576a1508e3e515 6
+  s_c3a809bd8a1ec1::t_0796f4edb5bf6c 1-5,7-34
+scripts/context-audit/runtime-inventory.mjs
+  s_c3a809bd8a1ec1::t_bec57c36075ea9 1-24
+docs/finding-admission-policy.md
+  s_c3a809bd8a1ec1::t_06c853b3fb50db 3,5,7,9
+scripts/context-audit/prune-rule.mjs
+  s_c3a809bd8a1ec1::t_576a1508e3e515 1-12
+skills/experience-remediation/SKILL.md
+  s_c3a809bd8a1ec1::t_42d3cd7527a667 16
+  s_c3a809bd8a1ec1::t_0dc3b57d009eff 3,8,10,12,14,24,26,28
+  s_c3a809bd8a1ec1::t_44404af3d09a93 18,22
+skills/happyhands/SKILL.md
+  s_c3a809bd8a1ec1::t_2adbce435d6a2c 3,8,10,12,14,16
+scripts/context-audit/dispositions.mjs
+  s_c3a809bd8a1ec1::t_8999f5b5d65e98 1-24,26-28,30
+  s_c3a809bd8a1ec1::t_01ca3945348956 25,29,31
+scripts/verify-agent-context.mjs
+  s_c3a809bd8a1ec1::t_576a1508e3e515 1-4
+tests/context-contract.test.mjs
+  s_c3a809bd8a1ec1::t_1e7767794c138b 6-7,16-17
+.github/workflows/checks.yml
+  s_c3a809bd8a1ec1::t_576a1508e3e515 29-30
+docs/harness.md
+  s_c3a809bd8a1ec1::t_0dc3b57d009eff 3,5,7,9,11-15,17
+audit/agent-text/pr60-review.json
+  s_c3a809bd8a1ec1::t_360c8c83b5f1aa 1-40
+audit/agent-text/scorecard.json
+  s_c3a809bd8a1ec1::t_f81e6b3fd45498 1-1065
+.ignore
+  s_c3a809bd8a1ec1::t_4d12f7bd21bb57 1-3
+AGENTS.md
+  s_c3a809bd8a1ec1::t_72c068e898c7f4 1
+  s_c3a809bd8a1ec1::t_e585e4aae6abe0 2
+package.json
+  s_c3a809bd8a1ec1::t_576a1508e3e515 14
+agent-context-policy.json
+  s_c3a809bd8a1ec1::t_e585e4aae6abe0 5,8-9
+  s_c3a809bd8a1ec1::t_72c068e898c7f4 1-4,6-7,10-23
+DESIGN.md
+  s_c3a809bd8a1ec1::t_06c853b3fb50db 3,5,7,9
+scripts/context-audit/lab.mjs
+  s_c3a809bd8a1ec1::t_0f73620e3f6862 106
+audit/agent-text/REPORT.md
+  s_c3a809bd8a1ec1::t_d41b614ec2a879 1-9,12-13,15-69
+  s_c3a809bd8a1ec1::t_5f3a6a93f55bba 14,74
+  s_c3a809bd8a1ec1::t_360c8c83b5f1aa 11,71-73,75-76
+  s_c3a809bd8a1ec1::t_e38730dddd9dd7 10,70
+skills/review-product/SKILL.md
+  s_c3a809bd8a1ec1::t_0dc3b57d009eff 3,8,10,12,14,16,18,20,22
+THIRD_PARTY_NOTICES.md
+  s_c3a809bd8a1ec1::t_488198437f51a0 22
+docs/architecture.md
+  s_c3a809bd8a1ec1::t_06c853b3fb50db 3,5,7,9-12,14,16
+audit/agent-text/after-inventory.json
+  s_c3a809bd8a1ec1::t_e38730dddd9dd7 1
+scripts/context-audit/judge.mjs
+  s_c3a809bd8a1ec1::t_0f73620e3f6862 6,40-41
+docs/experience-orchestration.md
+  s_c3a809bd8a1ec1::t_0dc3b57d009eff 3,5,7,9,11
+audit/agent-text/files.csv
+  s_c3a809bd8a1ec1::t_21a631ea54842c 116
+  s_c3a809bd8a1ec1::t_d41b614ec2a879 1-115,117-273
+.agents/skills/design-md/source.json
+  s_c3a809bd8a1ec1::t_72c068e898c7f4 27-29
+tests/product-icons.test.mjs
+  s_c3a809bd8a1ec1::t_42d3cd7527a667 11-18
+tests/context-prune-rule.test.mjs
+  s_c3a809bd8a1ec1::t_0796f4edb5bf6c 1-2,4-7
+  s_c3a809bd8a1ec1::t_576a1508e3e515 3
+audit/agent-text/dispositions.json
+  s_c3a809bd8a1ec1::t_199e2468b85f89 1
+audit/agent-text/validation.json
+  s_c3a809bd8a1ec1::t_874a0d08ba8364 1-27
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "8be8e618c10b1368ddf9cd469a1d941976aa63d7",
+  "prompts": {},
+  "sessions": {
+    "s_c3a809bd8a1ec1": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a1862f-3e9c-7361-a6d6-1894f0493907",
+        "model": "gpt-6.1-sol"
+      },
+      "human_author": "ShuaiMXu <49175785+ShuaiMXu@users.noreply.github.com>"
+    }
+  }
+}
