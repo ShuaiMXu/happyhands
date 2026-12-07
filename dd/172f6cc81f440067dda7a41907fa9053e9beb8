@@ -1,0 +1,41 @@
+.github/workflows/checks.yml
+  s_c3a809bd8a1ec1::t_d42f4e10cad22d 35-36
+scripts/context-audit/inventory.mjs
+  s_c3a809bd8a1ec1::t_47eecf9895a57d 1-35,40-43,46-47
+  s_c3a809bd8a1ec1::t_137cade468cd3f 36-39,44-45
+scripts/context-audit/probe.mjs
+  s_c3a809bd8a1ec1::t_d42f4e10cad22d 1-72
+design-contract.json
+  s_c3a809bd8a1ec1::t_42c11f548f2dff 1-11
+scripts/context-audit/enforce.mjs
+  s_c3a809bd8a1ec1::t_42c11f548f2dff 1-30
+audit/agent-text/preregister.json
+  s_c3a809bd8a1ec1::t_47eecf9895a57d 1-36
+tests/context-contract.test.mjs
+  s_c3a809bd8a1ec1::t_42c11f548f2dff 1-14
+scripts/context-audit/lab.mjs
+  s_c3a809bd8a1ec1::t_4d3683fc7f97dc 1-114
+scripts/context-audit/audited-tools.mjs
+  s_c3a809bd8a1ec1::t_4d3683fc7f97dc 22
+  s_c3a809bd8a1ec1::t_d42f4e10cad22d 1-21,23-58
+audit/agent-text/inventory.json
+  s_c3a809bd8a1ec1::t_839da18c4ee835 1
+scripts/verify-design-contract.mjs
+  s_c3a809bd8a1ec1::t_6f3cdd3312d4ac 2,4-6
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "dd172f6cc81f440067dda7a41907fa9053e9beb8",
+  "prompts": {},
+  "sessions": {
+    "s_c3a809bd8a1ec1": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a1862f-3e9c-7361-a6d6-1894f0493907",
+        "model": "gpt-6.1-sol"
+      },
+      "human_author": "ShuaiMXu <49175785+ShuaiMXu@users.noreply.github.com>"
+    }
+  }
+}
