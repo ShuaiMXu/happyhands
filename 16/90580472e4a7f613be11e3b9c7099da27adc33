@@ -1,0 +1,30 @@
+audit/agent-text/preregister.json
+  s_c3a809bd8a1ec1::t_c060a97223a8ea 11-24,30-45,56-70,72-84,86-97
+tests/context-select-browser.mjs
+  s_c3a809bd8a1ec1::t_1c13d25dd79f8c 1-12
+scripts/context-audit/lab.mjs
+  s_c3a809bd8a1ec1::t_1c13d25dd79f8c 65,90
+scripts/context-audit/judge.mjs
+  s_c3a809bd8a1ec1::t_1c13d25dd79f8c 1-49
+scripts/context-audit/probe.mjs
+  s_c3a809bd8a1ec1::t_c6ca4d030047be 48
+  s_c3a809bd8a1ec1::t_1bf5cd790d5736 52-53
+.github/workflows/checks.yml
+  s_c3a809bd8a1ec1::t_1c13d25dd79f8c 36
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "1690580472e4a7f613be11e3b9c7099da27adc33",
+  "prompts": {},
+  "sessions": {
+    "s_c3a809bd8a1ec1": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a1862f-3e9c-7361-a6d6-1894f0493907",
+        "model": "gpt-6.1-sol"
+      },
+      "human_author": "ShuaiMXu <49175785+ShuaiMXu@users.noreply.github.com>"
+    }
+  }
+}
