@@ -27,7 +27,7 @@ export function mountReviewAction(container, run, { onChanged = () => location.r
 
   function update(next) {
     state=next;
-    const action=primaryActionForStage(state.workflow?.stage,{...run.manifest,...state.workflow,judgment:state.judgment||run.manifest.judgment});
+    const action=primaryActionForStage(state.workflow?.stage,{...run.manifest,...state.workflow,judgment:state.judgment||run.manifest.judgment},{findingId:getRepairFindingId?.()});
     const step=reviewStep(state.workflow?.stage,state.readOnly);
     journey.replaceChildren(...reviewSteps.map((label,index)=>{const item=node('li');item.textContent=t(label);if(index===step)item.setAttribute('aria-current','step');return item;}));
     const noFindings=action?.kind==='repair'&&!(run.diagnosis?.findings||run.spec.findings).filter(isReportableFinding).length;
@@ -133,11 +133,12 @@ export function mountReviewAction(container, run, { onChanged = () => location.r
     sheet.onclose=()=>{sheet.remove();if(dialog===sheet)dialog=null;};document.body.append(sheet);sheet.showModal();
   }
 
-  function showAgentCommands(action) {
+  function showAgentCommands(action,findingId) {
     dialog?.close();
     const sheet=node('dialog');sheet.className='wb-dialog review-action-dialog';sheet.setAttribute('aria-label',t(action.label));dialog=sheet;
     const close=node('button','关闭');close.type='button';close.className='review-action-close';close.onclick=()=>sheet.close();
-    const commands=node('textarea');commands.readOnly=true;commands.rows=12;commands.setAttribute('aria-label',t('本轮继续命令'));commands.value=agentCommands(state.cli);
+    const cli=action.stage==='awaiting-confirmation'&&findingId?{...state.cli,steps:state.cli?.steps?.filter(step=>step.findingId===findingId),alternatives:[]}:state.cli;
+    const commands=node('textarea');commands.readOnly=true;commands.rows=12;commands.setAttribute('aria-label',t('本轮继续命令'));commands.value=agentCommands(cli);
     sheet.append(node('h2',action.label),close,node('p',action.description),node('p','将这些命令交给当前代理，或在已安装 HappyHands 的终端继续；完成后重新读取本轮记录。'));
     if(state.cli?.before)sheet.append(node('p',state.cli.before));
     sheet.append(commands);
@@ -146,16 +147,17 @@ export function mountReviewAction(container, run, { onChanged = () => location.r
 
   async function open(findingId) {
     await refresh();if(disposed||primary.disabled)return;
-    const action=primaryActionForStage(state.workflow.stage,{...run.manifest,...state.workflow,judgment:state.judgment||run.manifest.judgment});
+    const selected=findingId||getRepairFindingId?.();
+    const action=primaryActionForStage(state.workflow.stage,{...run.manifest,...state.workflow,judgment:state.judgment||run.manifest.judgment},{findingId:selected});
     if(state.readOnly||action?.kind==='reconnect'||action?.kind==='repair'&&!(run.diagnosis?.findings||run.spec.findings).filter(isReportableFinding).length) {
       const configPath=(state.jobs||[]).find(job=>job.configPath)?.configPath;
       openOperations(state.localAvailable?run:null,{project:run.spec.project,connectionOnly:true,configPath,restartAfterConnect:action?.kind==='reconnect'||Boolean(run.manifest.onboarding?.configDigest),onStarted:async job=>{pendingId=job.id;await refresh();},onConnected:()=>onChanged({runId:run.manifest.id})});return;
     }
     if(action.kind==='foundation'){onFoundation?.();return;}
-    if(action.kind==='agent-command'){showAgentCommands(action);return;}
+    if(action.kind==='agent-command'){showAgentCommands(action,selected);return;}
     if(action.kind==='open-pr'){const url=run.manifest.pullRequest?.url;if(/^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+$/.test(url||''))window.open(url,'_blank','noopener,noreferrer');return;}
     if(action.kind==='pull-request'){await submit({publishRequested:true},action.stage);return;}
-    if(action.kind==='repair'){const selected=findingId||getRepairFindingId?.();await submit({repairRequested:true,...(selected?{findingId:selected}:{})},action.stage);return;}
+    if(action.kind==='repair'){await submit({repairRequested:true,...(selected?{findingId:selected}:{})},action.stage);return;}
     if(['judge','baseline','restart'].includes(action.kind)){showForm(action,findingId||getFindingId?.());return;}
     await submit({},action.stage);
   }

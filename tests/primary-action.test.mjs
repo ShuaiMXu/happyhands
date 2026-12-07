@@ -9,6 +9,7 @@ import {fileURLToPath} from 'node:url';
 import {createWorkbench} from '../packages/workbench/service.js';
 import {createRun,saveCapture,saveDiagnosis,saveFindingAssessment,saveExecution,saveVisualReview,saveFoundationApproval,saveRepairScope,savePlan,loadRun,verifiedExecutionBrief,saveOnboarding} from '../packages/harness-core/store.js';
 import {primaryActionForStage} from '../packages/harness-core/primary-action.js';
+import {readFindingAssessments} from '../packages/harness-core/finding-assessments.js';
 import {exportRun} from '../packages/harness-core/export.js';
 import {loadProjectConfig} from '../packages/harness-core/onboard.js';
 import {messages} from '../apps/designer/messages.js';
@@ -79,6 +80,20 @@ test('pending assessment projection survives scheduling changes and reopens on e
  assert.deepEqual((await service.state(run.manifest.id)).workflow.assessmentCandidates.map(item=>item.id),['SECOND']);
  diagnosis.evidence[0].observation='Different synthetic behavior needs a fresh assessment';await saveDiagnosis(run.directory,diagnosis);
  assert.deepEqual((await service.state(run.manifest.id)).workflow.assessmentCandidates.map(item=>item.id),['TEST_FINDING','SECOND']);
+});
+
+test('an assessed individual repair is not blocked by another unassessed candidate',async t=>{
+ let executions=0;
+ const {service,run}=await ordinaryCandidates(t,{execute:async()=>{executions++;throw Error('Fixture reached selected repair');}});
+ await saveFindingAssessment(run.directory,{findingId:'TEST_FINDING',verdict:'defect',note:'Synthetic reproduced task failure with alternatives checked',evidenceRefs:['E']});
+ for(const scope of [{},{findingId:'SECOND'}])await assert.rejects(service.advance({runId:run.manifest.id,expectedStage:'awaiting-confirmation',repairRequested:true,...scope}),/Continue with the commands/);
+ assert.equal((await service.jobs.list()).length,0);
+ const job=await service.action({runId:run.manifest.id,action:'repair',repairRequested:true,findingId:'TEST_FINDING'});
+ const result=await terminal(service,job);assert.match(result.error,/Fixture reached selected repair/);
+ assert.equal(executions,1);
+ const current=await loadRun(run.directory);
+ assert.deepEqual(current.manifest.repair.findingIds,['TEST_FINDING']);
+ assert.deepEqual((await readFindingAssessments(current,JSON.parse(await readFile(join(run.directory,'diagnosis.json'))))).map(item=>item.findingId),['TEST_FINDING']);
 });
 
 test('every reachable workflow stage has exactly one translated primary action',()=>{

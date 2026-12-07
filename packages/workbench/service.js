@@ -345,7 +345,7 @@ export function createWorkbench(root, dependencies = {}) {
   }
   async function action(input) {
     if (['attest','foundation','foundation-approve'].includes(input.action)) return performAction(input);
-    const run = await localRun(input.runId), primary = reviewPrimaryAction(run.manifest);
+    const run = await localRun(input.runId), primary = reviewPrimaryAction(run.manifest,{findingId:input.findingId});
     await configFor(run);
     const stage=workflowState(run.manifest).stage;
     if(input.action==='diagnose'&&['awaiting-confirmation','diagnosis-needs-evidence'].includes(stage)&&!run.manifest.plan&&!run.manifest.execution)return performAction({...input,expectedStage:stage});
@@ -357,7 +357,7 @@ export function createWorkbench(root, dependencies = {}) {
     advancing.add(input.runId);
     try {
       const run = await localRun(input.runId);
-      let primary = reviewPrimaryAction(run.manifest);
+      let primary = reviewPrimaryAction(run.manifest,{findingId:input.findingId});
       if (!primary || primary.stage !== input.expectedStage) throw new Error('Review stage changed. Reload the current evidence before continuing.');
       if (primary.kind === 'agent-command') throw Error('Continue with the commands in this review state, then reload the review.');
       const busy = (await jobs.list()).some(job => ['queued','running','cancelling'].includes(job.status) && [job.runId,job.resultRunId,job.originRunId].includes(input.runId));

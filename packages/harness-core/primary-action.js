@@ -29,15 +29,16 @@ const actions = {
   'needs-first-render-plan': ['plan', '生成首个页面计划', '只使用已批准的设计基础来规划首个页面。']
 };
 
-export function primaryActionForStage(stage,manifest={}) {
-  if(stage==='awaiting-confirmation'&&(manifest.assessmentCandidates??manifest.diagnosisState?.assessmentCandidates)?.length)return {stage,kind:'agent-command',label:'核实候选问题',description:'先由代理核实候选并记录判断，再修复成立的问题。查看本轮继续命令。'};
+export function primaryActionForStage(stage,manifest={}, {findingId}={}) {
+  const pending=manifest.assessmentCandidates??manifest.diagnosisState?.assessmentCandidates??[];
+  if(stage==='awaiting-confirmation'&&pending.some(item=>!findingId||item.id===findingId))return {stage,kind:'agent-command',label:'核实候选问题',description:'先由代理核实候选并记录判断，再修复成立的问题。查看本轮继续命令。'};
   if(stage==='complete'&&manifest.completionKind==='diagnosis')return {stage,kind:'agent-command',label:'查看诊断报告',description:'本轮诊断报告已交付；查看结论、范围和限制。'};
   if(stage==='complete'&&manifest.judgment?.decision==='accept'&&manifest.execution?.worktree&&manifest.execution?.branch)return {stage,kind:manifest.pullRequest?'open-pr':'pull-request',label:manifest.pullRequest?'查看 PR':'提交 PR',description:'将已采纳的修改提交为草稿 PR，保留最终代码审阅。'};
   const entry = actions[stage];
   return entry ? { stage, kind: entry[0], label: entry[1], description: entry[2] } : null;
 }
 
-export function reviewPrimaryAction(manifest) {
+export function reviewPrimaryAction(manifest,scope={}) {
   const state=workflowState(manifest);
-  return primaryActionForStage(state.stage,{...manifest,...state});
+  return primaryActionForStage(state.stage,{...manifest,...state},scope);
 }
