@@ -1,0 +1,43 @@
+packages/harness-core/primary-action.js
+  s_c3a809bd8a1ec1::t_6dc8b2c59a46cb 33
+packages/harness-core/store.js
+  s_c3a809bd8a1ec1::t_6dc8b2c59a46cb 611-612,617,625
+packages/harness-core/next-command.js
+  s_c3a809bd8a1ec1::t_6dc8b2c59a46cb 54-56,64
+apps/designer/messages.js
+  s_c3a809bd8a1ec1::t_6dc8b2c59a46cb 3-4
+apps/designer/review-action.js
+  s_c3a809bd8a1ec1::t_1320a60f5403f5 36
+.github/workflows/checks.yml
+  s_c3a809bd8a1ec1::t_28ac6304c0ca95 35-36
+tests/candidate-assessment-browser.mjs
+  s_c3a809bd8a1ec1::t_a9868e9d584e56 12,43,64-65
+  s_c3a809bd8a1ec1::t_b4e04fc694781b 24
+  s_c3a809bd8a1ec1::t_28ac6304c0ca95 1-11,13-23,25,27-30,34-36,38-42,44-47,49-63
+  s_c3a809bd8a1ec1::t_d12256d51b6410 26
+  s_c3a809bd8a1ec1::t_1320a60f5403f5 48
+  s_c3a809bd8a1ec1::t_e7d2fb1b6126f3 31-33,37
+packages/harness-core/workflow.js
+  s_c3a809bd8a1ec1::t_2e3ae593f52527 85-90
+tests/primary-action.test.mjs
+  s_c3a809bd8a1ec1::t_2e3ae593f52527 10,32-82
+  s_c3a809bd8a1ec1::t_2f3fe09601b4a1 83
+tests/finding-assessments.test.mjs
+  s_c3a809bd8a1ec1::t_bbf35d38249fec 14,144-147
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "69cb0deeaed211831894383734f3f16d9765cd1b",
+  "prompts": {},
+  "sessions": {
+    "s_c3a809bd8a1ec1": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a1862f-3e9c-7361-a6d6-1894f0493907",
+        "model": "gpt-6.1-sol"
+      },
+      "human_author": "ShuaiMXu <49175785+ShuaiMXu@users.noreply.github.com>"
+    }
+  }
+}
