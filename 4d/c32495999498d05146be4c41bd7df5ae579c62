@@ -1,0 +1,33 @@
+tests/primary-action.test.mjs
+  s_c3a809bd8a1ec1::t_ff0c1cdfd13ce0 85-88,92-93,97-98
+  s_c3a809bd8a1ec1::t_2fbc0267dc400f 12,96
+  s_c3a809bd8a1ec1::t_a7902494e6339c 89-91
+  s_c3a809bd8a1ec1::t_b303f810cf180a 94-95
+tests/candidate-assessment-browser.mjs
+  s_c3a809bd8a1ec1::t_2fbc0267dc400f 10,75
+  s_c3a809bd8a1ec1::t_a7902494e6339c 20,51,54-58,61,64,66-72,76
+packages/workbench/service.js
+  s_c3a809bd8a1ec1::t_079930a82e71ce 348,360
+packages/harness-core/next-command.js
+  s_c3a809bd8a1ec1::t_079930a82e71ce 56
+packages/harness-core/primary-action.js
+  s_c3a809bd8a1ec1::t_079930a82e71ce 32-34,41,43
+apps/designer/review-action.js
+  s_c3a809bd8a1ec1::t_079930a82e71ce 30,136,140-141,150-151,157,160
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "4dc32495999498d05146be4c41bd7df5ae579c62",
+  "prompts": {},
+  "sessions": {
+    "s_c3a809bd8a1ec1": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a1862f-3e9c-7361-a6d6-1894f0493907",
+        "model": "gpt-6.1-sol"
+      },
+      "human_author": "ShuaiMXu <49175785+ShuaiMXu@users.noreply.github.com>"
+    }
+  }
+}
