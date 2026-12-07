@@ -608,11 +608,13 @@ async function diagnosisState(run) {
     if (!Array.isArray(findings)) throw Error('Diagnosis findings are missing.');
     const assessments=await readFindingAssessments(run,diagnosis);
     const count = findings.filter(item=>!findingIsExcluded(item,assessments)&&(isReportableFinding(item)||findingIsAssessedDefect(item,assessments))).length;
+    const assessmentCandidates=findings.filter(item=>isReportableFinding(item)&&!findingIsExcluded(item,assessments)&&requiresFindingAssessment(item,diagnosis)&&!findingIsAssessedDefect(item,assessments))
+      .map(item=>({id:item.id,title:item.title,evidenceId:item.evidenceRefs?.[0]}));
     const model = diagnosis.modelDiagnosis;
     if (reference.hash && reference.hash !== hash) throw Error('Saved diagnosis changed.');
     // Older, authored and deterministic candidates retain their repair path.
     // An empty unbound diagnosis is not proof of a completed baseline review.
-    if (!model && count) return {status:'legacy-candidates', reportableFindingCount:count, hash};
+    if (!model && count) return {status:'legacy-candidates', reportableFindingCount:count, hash, assessmentCandidates};
     if (!model || model.status !== 'complete') {
       return {status:'needs-evidence', reportableFindingCount:count, hash,
         reason:'Baseline diagnosis is incomplete or lacks a verified model record.',
@@ -620,7 +622,7 @@ async function diagnosisState(run) {
     }
     // Repair admission already verifies candidate provenance. Avoid rereading
     // every original during routine loads of a positive or confirmed review.
-    if (count) return {status:'candidates', reportableFindingCount:count, hash, summary:model.summary, limitations:model.limitations};
+    if (count) return {status:'candidates', reportableFindingCount:count, hash, assessmentCandidates, summary:model.summary, limitations:model.limitations};
     if (run.spec.findings.some(item => item.id !== 'AUTOMATIC_REPAIR' && !findings.some(finding => finding.id === item.id))) throw Error('Authored findings changed after diagnosis.');
     const verified = await verifyBaselineDiagnosis(run, diagnosis);
     if (!verified || verified.foundationChanged) throw Error(verified?.foundationChanged ? 'Design Foundation changed; diagnose the current baseline again.' : 'Baseline diagnosis lacks a verified model record.');

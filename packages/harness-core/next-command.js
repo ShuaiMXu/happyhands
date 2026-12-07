@@ -51,8 +51,9 @@ export function nextCliCommand(state, manifest, directory, {pendingSelf = false,
       return {actor:'agent', before:state.reason, steps:[step(['report', ...run(directory)])]};
     case 'diagnosis-needs-evidence':
       return {actor:'agent', before:state.reason, steps:[], alternatives:[step(['model-diagnose', ...run(directory)]), step(['report', ...run(directory)])]};
-    case 'awaiting-confirmation':
-      if(authorizedFinding?.assessmentRequired)return {actor:'agent',before:'Authorization does not establish a defect. Reproduce this candidate against the existing baseline, check counterevidence and record defect, needs-evidence or not-issue. Do not rerun diagnosis to force agreement.',steps:[step(['finding-assess',...run(directory),'--finding',authorizedFinding.id,'--verdict','VERDICT','--note','NOTE','--evidence',authorizedFinding.evidenceId],{VERDICT:'defect only with actual defect proof; otherwise needs-evidence or not-issue',NOTE:'observed behavior, task impact and checked normal design alternatives'})]};
+    case 'awaiting-confirmation': {
+      const pending=authorizedFinding?(authorizedFinding.assessmentRequired?[authorizedFinding]:[]):state.assessmentCandidates??manifest.diagnosisState?.assessmentCandidates??[];
+      if(pending.length)return {actor:'agent',before:'Authorization does not establish a defect. Reproduce these candidates against the existing baseline, check counterevidence and record defect, needs-evidence or not-issue. Do not rerun diagnosis to force agreement.',steps:pending.map(item=>step(['finding-assess',...run(directory),'--finding',item.id,'--verdict','VERDICT','--note','NOTE','--evidence',item.evidenceId||'EVIDENCE_ID'],{VERDICT:'defect only with actual defect proof; otherwise needs-evidence or not-issue',NOTE:'observed behavior, task impact and checked normal design alternatives',...(!item.evidenceId?{EVIDENCE_ID:'actual diagnosis evidence belonging to this candidate'}:{})}))};
       if (authorizedFinding) return {actor: 'agent', steps: [
         step(['repair-scope', ...run(directory), '--finding', authorizedFinding.id, '--diagnosis-hash', authorizedFinding.diagnosisHash])
       ]};
@@ -60,6 +61,7 @@ export function nextCliCommand(state, manifest, directory, {pendingSelf = false,
         step(['repair-scope', ...run(directory), '--finding', 'FINDING_ID'], {FINDING_ID: 'assessed candidate the user chose; --all true includes only qualified candidates and rejects unresolved model candidates'}),
         step(['confirm', ...run(directory), '--finding', 'FINDING_ID', '--verdict', 'supported', '--note', 'NOTE'], {FINDING_ID: 'reproduced finding', NOTE: 'what you observed in the current page'})
       ], chooseOne: true};
+    }
     case 'needs-design-decision':
       return {actor: 'agent', steps: [
         step(['experience', ...run(directory), '--phase', 'context']),

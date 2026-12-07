@@ -7,7 +7,7 @@ import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 import {fileURLToPath} from 'node:url';
 import {createWorkbench} from '../packages/workbench/service.js';
-import {createRun,saveCapture,saveDiagnosis,saveExecution,saveVisualReview,saveFoundationApproval,saveRepairScope,savePlan,loadRun,verifiedExecutionBrief,saveOnboarding} from '../packages/harness-core/store.js';
+import {createRun,saveCapture,saveDiagnosis,saveFindingAssessment,saveExecution,saveVisualReview,saveFoundationApproval,saveRepairScope,savePlan,loadRun,verifiedExecutionBrief,saveOnboarding} from '../packages/harness-core/store.js';
 import {primaryActionForStage} from '../packages/harness-core/primary-action.js';
 import {exportRun} from '../packages/harness-core/export.js';
 import {loadProjectConfig} from '../packages/harness-core/onboard.js';
@@ -28,6 +28,58 @@ async function fixture(t,mode='review',dependencies={}){
 async function terminal(service,job){for(let i=0;i<400;i++){const next=await service.jobs.get(job.id);if(!['queued','running','cancelling'].includes(next.status))return next;await new Promise(r=>setTimeout(r,10));}throw Error('Timed out');}
 async function advance(service,stage,extra={}){const job=await service.advance({runId:'stage-test',expectedStage:stage,...extra});const final=await terminal(service,job);assert.equal(final.status,'succeeded',final.error);return final;}
 async function planned(t){const result=await fixture(t);await advance(result.service,'awaiting-confirmation',{confirmed:true,findingId:'TEST_FINDING',note:'Make the fixture action explicit'});return result;}
+
+async function ordinaryCandidates(t,dependencies={}){
+ const result=await fixture(t,'review',dependencies),{root,run}=result;
+ const configPath=join(root,'project.json'),config=JSON.parse(await readFile(configPath,'utf8'));config.start={command:'node',args:[]};await writeFile(configPath,JSON.stringify(config));
+ await saveOnboarding(run.directory,{repository:{root,commit:'a'.repeat(40),dirty:false}});
+ const diagnosis=JSON.parse(await readFile(join(run.directory,'diagnosis.json'),'utf8'));
+ diagnosis.evidence[0].source='source-code';
+ diagnosis.evidence[0].observation='Synthetic observation, not an explicit user request.';
+ diagnosis.findings.push({...diagnosis.findings[0],id:'SECOND',title:'Second candidate'});
+ await saveDiagnosis(run.directory,diagnosis);
+ return {...result,diagnosis};
+}
+
+test('ordinary candidates expose assessment commands before a repair job can start',async t=>{
+ let executions=0;
+ const {service,run}=await ordinaryCandidates(t,{execute:async()=>{executions++;}});
+ const current=await loadRun(run.directory),state=await service.state(run.manifest.id);
+ assert.equal(state.workflow.stage,'awaiting-confirmation');
+ assert.equal(state.workflow.next,'finding-assess');
+ assert.equal(primaryActionForStage(state.workflow.stage,{...current.manifest,...state.workflow}).kind,'agent-command');
+ assert.equal(state.cli.actor,'agent');
+ assert.deepEqual(state.cli.steps.map(step=>step.argv[0]),['finding-assess','finding-assess']);
+ assert.deepEqual(state.cli.steps.map(step=>step.argv[step.argv.indexOf('--finding')+1]),['TEST_FINDING','SECOND']);
+ assert.ok(state.cli.steps.every(step=>step.argv.includes('E')&&step.needs.VERDICT&&step.needs.NOTE));
+ assert.ok(!state.cli.steps.some(step=>step.argv.includes('repair-scope')));
+ await assert.rejects(service.advance({runId:run.manifest.id,expectedStage:'awaiting-confirmation',repairRequested:true}),/Continue with the commands/);
+ assert.equal((await service.jobs.list()).length,0);assert.equal(executions,0);
+ assert.equal((await loadRun(run.directory)).manifest.confirmation,null);
+});
+
+test('assessed defects reach the existing repair job while excluded candidates stay out',async t=>{
+ let executions=0;
+ const {service,run}=await ordinaryCandidates(t,{execute:async()=>{executions++;throw Error('Fixture reached isolated execution');}});
+ for(const [findingId,verdict]of [['TEST_FINDING','not-issue'],['SECOND','defect']])await saveFindingAssessment(run.directory,{findingId,verdict,note:'Synthetic observed task behavior and checked alternatives',evidenceRefs:['E']});
+ const state=await service.state(run.manifest.id);
+ assert.deepEqual(state.workflow.assessmentCandidates,[]);
+ assert.equal(primaryActionForStage(state.workflow.stage,state.workflow).kind,'repair');
+ const result=await terminal(service,await service.advance({runId:run.manifest.id,expectedStage:'awaiting-confirmation',repairRequested:true}));
+ assert.match(result.error,/Fixture reached isolated execution/);assert.equal(executions,1);
+ const current=await loadRun(run.directory);
+ assert.deepEqual(current.manifest.repair.findingIds,['SECOND']);
+ assert.equal(current.manifest.confirmation.authority,'user-delegated');assert.equal(current.manifest.judgment,null);
+});
+
+test('pending assessment projection survives scheduling changes and reopens on evidence drift',async t=>{
+ const {service,run,diagnosis}=await ordinaryCandidates(t);
+ await saveFindingAssessment(run.directory,{findingId:'TEST_FINDING',verdict:'not-issue',note:'Synthetic counterevidence supports existing behavior',evidenceRefs:['E']});
+ diagnosis.findings[1].priority=99;await saveDiagnosis(run.directory,diagnosis);
+ assert.deepEqual((await service.state(run.manifest.id)).workflow.assessmentCandidates.map(item=>item.id),['SECOND']);
+ diagnosis.evidence[0].observation='Different synthetic behavior needs a fresh assessment';await saveDiagnosis(run.directory,diagnosis);
+ assert.deepEqual((await service.state(run.manifest.id)).workflow.assessmentCandidates.map(item=>item.id),['TEST_FINDING','SECOND']);
+});
 
 test('every reachable workflow stage has exactly one translated primary action',()=>{
  const stages=['needs-baseline','needs-experience-audit','needs-design-decision','needs-diagnosis-report','diagnosis-needs-evidence','needs-diagnosis','awaiting-confirmation','needs-plan','needs-execution','needs-after-capture','needs-structural-evaluation','needs-visual-qa','awaiting-judgment','complete','onboarding-failed','finding-stale','execution-failed','boundary-breached','visual-qa-needs-evidence','visual-qa-failed','needs-absent-baseline','needs-foundation-approval','needs-first-render-plan'];

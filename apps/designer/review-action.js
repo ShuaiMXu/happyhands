@@ -33,6 +33,7 @@ export function mountReviewAction(container, run, { onChanged = () => location.r
     const noFindings=action?.kind==='repair'&&!(run.diagnosis?.findings||run.spec.findings).filter(isReportableFinding).length;
     const busy=Boolean(pendingId)||(state.jobs||[]).some(job=>['queued','running','cancelling'].includes(job.status));
     heading.textContent=state.readOnly?t('先连接原项目'):stageLabel(state.workflow?.stage||'needs-baseline');
+    if(!state.readOnly&&action?.kind==='agent-command'&&state.workflow?.next==='finding-assess')heading.textContent=t(action.label);
     description.textContent=state.readOnly?t('这是历史导出证据。连接原项目后，才能继续当前审阅。'):t(action?.description||'重新读取当前证据后继续。');
     if(!state.readOnly&&state.workflow?.reason&&state.workflow.stage!=='awaiting-confirmation')description.textContent+=' '+workflowReason(state.workflow,run.manifest);
     if(noFindings&&!state.readOnly){heading.textContent=t('尚无已录入问题');description.textContent=t('本轮尚未形成有来源的问题。补充想检查的任务或页面范围后，再开始审阅。');}

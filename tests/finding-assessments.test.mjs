@@ -11,6 +11,7 @@ import {diagnoseProduct} from '../packages/harness-core/diagnose-product.js';
 import {diagnoseRun,overridePriority} from '../packages/harness-core/diagnosis.js';
 import {readFindingAssessments} from '../packages/harness-core/finding-assessments.js';
 import {workflowState} from '../packages/harness-core/workflow.js';
+import {reviewPrimaryAction} from '../packages/harness-core/primary-action.js';
 import {buildRunReport} from '../packages/harness-core/report.js';
 import {exportRun} from '../packages/harness-core/export.js';
 import {savePlan,verifiedExecutionBrief} from '../packages/harness-core/store.js';
@@ -140,6 +141,10 @@ test('the authorized CLI next step requests operator judgment without another mo
  const {directory,diagnosis,ids}=await fixture(t);
  const cli=fileURLToPath(new URL('../scripts/harness.mjs',import.meta.url));
  const invoke=async(...args)=>JSON.parse((await promisify(execFile)(process.execPath,[cli,...args])).stdout);
+ const pending=await invoke('next','--run',directory);
+ assert.equal(pending.cli.actor,'agent');
+ assert.deepEqual(pending.cli.steps.map(step=>step.argv[0]),['finding-assess','finding-assess']);
+ assert.equal(reviewPrimaryAction((await loadRun(directory)).manifest).kind,'agent-command');
  const next=await invoke('next','--run',directory,'--authorized-finding',ids[0]);
  assert.equal(next.cli.actor,'agent');assert.equal(next.cli.steps[0].argv[0],'finding-assess');
  assert.ok(next.cli.steps[0].argv.includes(diagnosis.findings[0].evidenceRefs[0]));
