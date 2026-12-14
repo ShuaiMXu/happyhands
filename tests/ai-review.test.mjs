@@ -435,9 +435,57 @@ test('headless visual preflight with an unknown API model keeps originals and re
  assert.equal(preview.plan.visual,'not-reviewed');
  assert.equal(preview.plan.originals.length,2);
  await assert.rejects(headlessModel(options),{code:'MODEL_VISION_NOT_READY'});
+ await assert.rejects(headlessModel({...options,probeVision:true}),{code:'MODEL_VISION_NOT_READY'});
  assert.equal((await reviewCostReport(run.directory)).totals.calls,0);
  assert.equal((await loadRun(run.directory)).manifest.visualReviews.length,0);
  assert.deepEqual(await readFile(join(run.directory,'before/desktop.png')),png);
+});
+
+test('vision probe rejects free preflight and zero budget before any call or reservation',async t=>{
+ const {headlessModel}=await import('../packages/harness-core/headless-models.js');
+ const {reviewCostReport}=await import('../packages/harness-core/review-costs.js');
+ const {run}=await fixture(t);
+ let calls=0;
+ const options={directory:run.directory,phase:'review',agent:'codex',probeVision:true,
+   inspectCodex:async()=>({model:'fake-vision',modalities:['text','image']}),generate:async()=>{calls++;}};
+ await assert.rejects(headlessModel({...options,preflightOnly:true}),/--preflight-only and --probe-vision/);
+ await assert.rejects(headlessModel({...options,maxModelCalls:0}),/budget exceeded/);
+ assert.equal(calls,0);
+ assert.equal((await reviewCostReport(run.directory)).totals.calls,0);
+});
+
+test('vision probe checks unprompted PNG dimensions and never grants visual review',async t=>{
+ const {reviewCostReport}=await import('../packages/harness-core/review-costs.js');
+ const {run,cwd}=await fixture(t);
+ const options={cwd,probeVision:true,maxModelCalls:1,generate:async(_cmd,args,{input,onOutput})=>{
+   assert.doesNotMatch(input,/\d|"inspected"\s*:/);
+   const image=await readFile(args[args.indexOf('-i')+1]);
+   assert.deepEqual(image,png);
+   onOutput(JSON.stringify({type:'turn.completed',usage:{input_tokens:120,cached_input_tokens:0,output_tokens:15}})+'\n');
+   await writeFile(args[args.indexOf('-o')+1],JSON.stringify({inspected:true,reference:'before/desktop.png',width:image.readUInt32BE(16),height:image.readUInt32BE(20)}));
+ }};
+ const probe=await runAiVisualReview(run.directory,options);
+ assert.equal(probe.status,'vision-probe-passed');
+ assert.equal(probe.scope,'attachment-metadata-only');
+ assert.equal(probe.visual,'not-reviewed');
+ assert.equal((await loadRun(run.directory)).manifest.visualReviews.length,0);
+ await assert.rejects(runAiVisualReview(run.directory,options),/already completed/);
+ assert.equal((await reviewCostReport(run.directory)).totals.calls,1);
+});
+
+test('vision probe rejects wrong or missing dimensions while retaining actual spend',async t=>{
+ const {reviewCostReport}=await import('../packages/harness-core/review-costs.js');
+ for(const dimensions of [{width:5555,height:7777},{width:1},{width:'1',height:1}]){
+   const {run,cwd}=await fixture(t);
+   await assert.rejects(runAiVisualReview(run.directory,{cwd,probeVision:true,maxModelCalls:1,generate:async(_cmd,args,{onOutput})=>{
+     onOutput(JSON.stringify({type:'turn.completed',usage:{input_tokens:120,cached_input_tokens:0,output_tokens:15}})+'\n');
+     await writeFile(args[args.indexOf('-o')+1],JSON.stringify({inspected:true,reference:'before/desktop.png',...dimensions}));
+   }}),/exact pixel dimensions/);
+   const report=await reviewCostReport(run.directory);
+   assert.equal(report.totals.calls,1);
+   assert.equal(report.totals.inputTokens,120);
+   assert.equal((await loadRun(run.directory)).manifest.visualReviews.length,0);
+ }
 });
 
 test('batch recovery reuses three bound regional results and spends only on the missing cross review',async t=>{
@@ -490,6 +538,7 @@ test('new goal-bound execution requires a ceiling, but preflight remains free',a
  const {run,cwd}=await fixture(t),loaded=await loadRun(run.directory);loaded.manifest.experiencePolicy='task-design-review@2';await writeFile(join(run.directory,'run.json'),JSON.stringify(loaded.manifest));let calls=0;
  const opts={cwd,signal:new AbortController().signal,generate:async()=>{calls++;}};
  const preview=await runAiVisualReview(run.directory,{...opts,preflightOnly:true});assert.equal(preview.status,'preflight-only');
+ await assert.rejects(runAiVisualReview(run.directory,{...opts,probeVision:true}),/explicit call ceiling/);
  await assert.rejects(runAiVisualReview(run.directory,opts),/explicit call ceiling/);assert.equal(calls,0);assert.equal((await loadRun(run.directory)).manifest.reviewCosts,undefined);
 });
 
