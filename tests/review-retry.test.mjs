@@ -7,7 +7,7 @@ import {join} from 'node:path';
 import {createRun,saveCapture,saveEvaluation,confirmFinding,saveVisualReview,loadRun,saveReviewAttachment,saveJudgment} from '../packages/harness-core/store.js';
 import {prepareProtocolRetry,prepareEvidenceRetry,CURRENT_VISUAL_REVIEW_PROTOCOL} from '../packages/harness-core/review-retry.js';
 import {readVisualReviewBinding} from '../packages/harness-core/visual-review-binding.js';
-import {runAiVisualReview} from '../packages/workbench/ai-review.js';
+import {runAiVisualReview} from '../packages/harness-core/ai-review.js';
 import {exportRun} from '../packages/harness-core/export.js';
 const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aZ1sAAAAASUVORK5CYII=','base64');
 async function fixture(t,overrides={}){
@@ -41,18 +41,18 @@ test('a protocol retry preserves old bytes and bindings, exports history and can
  assert.equal(called,false);assert.deepEqual(cached,review);
 });
 
-test('failed protocol generation leaves the prior review effective and a workbench protocol upgrade is explicit',async t=>{
+test('failed protocol generation leaves the prior review effective and a protocol upgrade is explicit',async t=>{
  const {root,directory,run}=await fixture(t),old=run.manifest.visualReviews[0],before=await readFile(join(directory,old.path));
  const failed=join(root,'failed');await mkdir(failed);
  await assert.rejects(runAiVisualReview(directory,{cwd:failed,signal:new AbortController().signal,retryOnProtocolChange:true,generate:async()=>{throw Error('Provider offline fixture');}}),/Provider offline/);
  assert.deepEqual((await loadRun(directory)).manifest.visualReviews,[old]);assert.deepEqual(await readFile(join(directory,old.path)),before);
- const cwd=join(root,'workbench');await mkdir(cwd);
+ const cwd=join(root,'upgraded-review');await mkdir(cwd);
  await assert.rejects(runAiVisualReview(directory,{cwd,signal:new AbortController().signal,retryOnProtocolChange:true,generate:model}),/uncertain execution/);
  const {readReviewCosts,reconcileReviewCall}=await import('../packages/harness-core/review-costs.js');
  const call=(await readReviewCosts(directory)).calls[0];await writeFile(join(directory,'synthetic-provider-receipt.json'),JSON.stringify({callId:call.id,execution:'not-started',usage:{input_tokens:0,cached_input_tokens:0,output_tokens:0},providerReceipt:'Synthetic fixture confirms its callback never invoked a provider'}));
  await reconcileReviewCall(directory,call.id,{reason:'Fixture-only explicit no-execution receipt',evidencePath:'synthetic-provider-receipt.json'});
  const review=await runAiVisualReview(directory,{cwd,signal:new AbortController().signal,retryOnProtocolChange:true,retryReason:'Explicitly retry after the fixture no-execution receipt',generate:model});
- assert.equal(review.verdict,'needs-evidence');assert.match(review.attempt.reason,/workbench/);assert.equal((await loadRun(directory)).manifest.visualReviewHistory.length,1);
+ assert.equal(review.verdict,'needs-evidence');assert.match(review.attempt.reason,/protocol upgrade/i);assert.equal((await loadRun(directory)).manifest.visualReviewHistory.length,1);
 });
 
 test('protocol retries reject human decisions, recorded findings and stale or forged retry identity',async t=>{

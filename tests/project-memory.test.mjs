@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp,rm,readFile,writeFile,readdir } from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {projectMemory} from '../packages/workbench/memory.js';
+import {projectMemory} from '../packages/harness-core/memory.js';
 import {skillResult} from '../packages/skill-core/result.js';
 async function fixture(t){const root=await mkdtemp(join(tmpdir(),'memory-test-'));t.after(()=>rm(root,{recursive:true,force:true}));return root;}
 const run={manifest:{id:'test-run',captures:{before:{},after:{}},evaluation:{},execution:{baseCommit:'abc',changedFiles:['ui.js']},judgment:{decision:'reject',reason:'Ambiguous action',at:'2026-09-28'}}};

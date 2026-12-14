@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {captureAccessibility} from '../packages/harness-core/accessibility.js';
 import {captureBrowser, captureBrowserPlan} from '../packages/harness-core/browser.js';
-import {assertBaselineModelCapacity} from '../packages/workbench/baseline-diagnosis.js';
+import {assertBaselineModelCapacity} from '../packages/harness-core/baseline-diagnosis.js';
 test('accessibility deadline remains bounded when the page cannot execute its timer',async()=>{
  const result=await captureAccessibility({evaluate:()=>new Promise(()=>{})},20);
  assert.equal(result.status,'failed');assert.match(result.error,/host timeout/);

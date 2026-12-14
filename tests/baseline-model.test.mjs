@@ -3,8 +3,10 @@ import {loadDesignGuidance} from '../packages/skill-core/design-guidance.js';
 import test from 'node:test';import assert from 'node:assert/strict';
 import {access,mkdtemp,mkdir,readFile,writeFile,rm} from 'node:fs/promises';import {tmpdir} from 'node:os';import {join} from 'node:path';
 import {createRun,loadRun,saveCapture,saveDiagnosis,confirmFinding,saveRepairScope} from '../packages/harness-core/store.js';
-import {diagnoseRun,overridePriority} from '../packages/harness-core/diagnosis.js';import {diagnoseBaseline,assertBaselineResult} from '../packages/workbench/baseline-diagnosis.js';
+import {diagnoseRun,overridePriority} from '../packages/harness-core/diagnosis.js';import {diagnoseBaseline,assertBaselineResult} from '../packages/harness-core/baseline-diagnosis.js';
 import {exportRun} from '../packages/harness-core/export.js';
+import {headlessModel} from '../packages/harness-core/headless-models.js';
+import {readReviewCosts,reviewCostReport} from '../packages/harness-core/review-costs.js';
 const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aZ1sAAAAASUVORK5CYII=','base64');
 async function fixture(t){const root=await mkdtemp(join(tmpdir(),'baseline-model-'));t.after(()=>rm(root,{recursive:true,force:true}));const spec=JSON.parse(await readFile(new URL('../examples/happyclaw-site/experience.json',import.meta.url)));const run=await createRun({spec,url:'http://localhost',outputRoot:root,id:'model-test'});await mkdir(join(run.directory,'before'));await writeFile(join(run.directory,'before/desktop.png'),png);await saveCapture(run.directory,'before',{viewports:{desktop:{screenshot:'before/desktop.png',width:1,height:1}}});return {root,run:await loadRun(run.directory),cwd:join(root,'job')};}
 const fixtureGuidance=await loadDesignGuidance('review');
@@ -51,6 +53,85 @@ async function batchResponse(cwd,overrides={}){
  const context=JSON.parse(await readFile(join(cwd,'context.json')));const refs=context.originals.map(item=>item.reference);
  await writeFile(join(cwd,'result.json'),JSON.stringify({...response,screenshotRefs:refs,findings:[{...response.findings[0],screenshotRefs:[refs[0]]}],...overrides}));return context;
 }
+
+const receipt=JSON.stringify({type:'turn.completed',usage:{input_tokens:100,cached_input_tokens:0,output_tokens:10}})+'\n';
+const inspectCodex=async()=>({model:'fixture-vision',modalities:['image','text']});
+
+test('unsupported image input reserves nothing and a supported model can run immediately',async t=>{
+ const {run:{directory}}=await fixture(t);
+ let launches=0;
+ const options={directory,phase:'diagnosis',agent:'codex',costPolicy:{maxCalls:1},generate:async(_cmd,_args,{cwd,onOutput})=>{
+  launches++;onOutput(receipt);await batchResponse(cwd);
+ }};
+ await assert.rejects(headlessModel({...options,inspectCodex:async()=>({model:'text-only',modalities:['text']})}),/Visual input unavailable/);
+ assert.equal(launches,0);
+ assert.equal(await readReviewCosts(directory),null);
+ assert.equal((await headlessModel({...options,inspectCodex})).modelDiagnosis.status,'complete');
+ assert.equal(launches,1);
+ assert.equal((await reviewCostReport(directory)).totals.calls,1);
+});
+
+test('a failed second diagnosis batch resumes within one remaining call, with no partial findings or free reroll',async t=>{
+ const {run:{directory}}=await multiOriginalFixture(t,25);
+ const batches=[];
+ const options={directory,phase:'diagnosis',agent:'codex',inspectCodex,costPolicy:{maxCalls:3},generate:async(_cmd,args,{cwd,onOutput})=>{
+  assert.equal(args[args.indexOf('-m')+1],'fixture-vision');
+  const context=JSON.parse(await readFile(join(cwd,'context.json')));
+  batches.push(context.batch.index);onOutput(receipt);
+  if(batches.length===2)throw Error('Second batch failed with receipt');
+  await batchResponse(cwd);
+ }};
+ await assert.rejects(headlessModel(options),/Second batch failed/);
+ const failed=JSON.parse(await readFile(join(directory,'diagnosis.json')));
+ assert.equal(failed.modelDiagnosis.status,'failed');
+ assert.ok(!failed.findings.some(item=>item.id.startsWith('MODEL-')));
+ const retry={...options,retryReason:'Retry failed batch only',maxModelCalls:1};
+ await assert.rejects(headlessModel({...retry,retryReason:undefined}),/explicit retry reason/);
+ await assert.rejects(headlessModel({...retry,costPolicy:{maxCalls:4}}),/Budget changes/);
+ assert.deepEqual(batches,[1,2]);
+ const result=await headlessModel(retry);
+ assert.equal(result.modelDiagnosis.status,'complete');
+ const record=JSON.parse(await readFile(join(directory,result.modelDiagnosis.path)));
+ assert.equal(record.result.screenshotRefs.length,25);
+ assert.deepEqual(record.batches.map(batch=>batch.result.screenshotRefs.length),[24,1]);
+ assert.equal(result.findings.filter(item=>item.id.startsWith('MODEL-')).length,2);
+ assert.deepEqual(batches,[1,2,2]);
+ const report=await reviewCostReport(directory);
+ assert.equal(report.totals.calls,3);
+ assert.equal(report.totals.inputTokens,300);
+ assert.equal(report.totals.outputTokens,30);
+ await assert.rejects(headlessModel({...retry,maxModelCalls:2}),/budget exhausted/);
+ assert.deepEqual(batches,[1,2,2]);
+});
+
+test('a partial diagnosis cannot reuse changed inputs, another runtime or tampered results',async t=>{
+ const {run,cwd}=await multiOriginalFixture(t,25);
+ const {directory}=run,base=diagnoseRun({run});
+ let calls=0;
+ const generate=async(_cmd,_args,{cwd,onOutput})=>{
+  calls++;onOutput(receipt);
+  if(calls===2)throw Error('Interrupted');
+  await batchResponse(cwd);
+ };
+ const options={cwd,generate,modelIdentity:{adapter:'fixture',model:'test'},costPolicy:{maxCalls:3}};
+ await assert.rejects(diagnoseBaseline(directory,base,options),/Interrupted/);
+ const retry={...options,maxModelCalls:1,retryReason:'Retry second batch'};
+ const changed=async overrides=>assert.rejects(diagnoseBaseline(directory,base,{...retry,...overrides}),/2 planned batch/);
+ await changed({modelIdentity:{adapter:'fixture',model:'other'}});
+ await changed({language:'en'});
+ const path=join(directory,'before/state-24--desktop.png');
+ await writeFile(path,Buffer.concat([png,Buffer.from('different')]));
+ await changed({});
+ await writeFile(path,png);
+ const [ref]=Object.values((await loadRun(directory)).manifest.reviewBatchResults);
+ await writeFile(join(directory,ref.path),'{}');
+ await assert.rejects(diagnoseBaseline(directory,base,retry),/Cached review batch changed/);
+ const manifest=JSON.parse(await readFile(join(directory,'run.json')));
+ delete manifest.reviewBatchResults;
+ await writeFile(join(directory,'run.json'),JSON.stringify(manifest));
+ await assert.rejects(diagnoseBaseline(directory,base,{...retry,maxModelCalls:2}),/missing from recovery/);
+ assert.equal(calls,2);
+});
 
 test('large baselines account for all originals through bounded, source-bound batches',async t=>{
  const {run,cwd,root}=await multiOriginalFixture(t,36),seen=[],progress=[];

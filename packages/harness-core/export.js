@@ -60,7 +60,7 @@ async function copyIfPresent(from, to) {
   }
 }
 
-// A capture's `screenshot` becomes an image URL in the workbench. Publish only
+// Exported screenshots may become image URLs. Publish only
 // references that name a file this export actually copies, so a hand-edited or
 // future-format manifest cannot point the page outside the run folder.
 function assertSafeScreenshots(manifest) {
@@ -168,8 +168,7 @@ function summarise(manifest, spec) {
 export async function exportRun({ directory, outputRoot, allowPendingBootstrap = false }) {
   const run = await loadRun(directory);
   if (run.manifest.mode === 'bootstrap') {
-    // Static exports normally require the first render. The local workbench can also
-    // publish a pending control record, with both capture flags still false.
+    // Keep pending bootstrap exports opt-in for callers reading older records.
     if (!run.manifest.captures.after && !allowPendingBootstrap) throw new Error('Nothing to publish: capture the first render before exporting a bootstrap run.');
   } else if (!run.manifest.captures.before) {
     throw new Error('Nothing to publish: capture the baseline before exporting a run.');
@@ -351,8 +350,7 @@ export async function readIndex(outputRoot) {
   }
 }
 
-// Rebuild the index from whatever is already on disk; used after a run folder is
-// deleted by hand so the workbench does not keep offering a missing run.
+// Rebuild the index after an exported run folder is deleted by hand.
 export async function reindex(outputRoot) {
   const root = resolve(outputRoot);
   let entries = [];

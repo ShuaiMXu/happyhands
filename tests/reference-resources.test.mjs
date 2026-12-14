@@ -3,13 +3,13 @@ import assert from 'node:assert/strict';
 import {mkdtemp,rm,readFile,writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
-import {createHash} from 'node:crypto';
+import {createHash,Hash} from 'node:crypto';
 import sample from '../examples/happyclaw-site/experience.json' with {type:'json'};
 import {createRun,loadRun} from '../packages/harness-core/store.js';
 import {designSourceContext,stageBaselineProjectSources} from '../packages/harness-core/design-sources.js';
 import {readSessionFile} from '../packages/harness-core/api-models.js';
 import {baselineSourceHash} from '../packages/harness-core/baseline-diagnosis-record.js';
-import {searchResources,selectResource} from '../packages/harness-core/reference-resources.js';
+import {resourceIndex,searchResources,selectResource} from '../packages/harness-core/reference-resources.js';
 const content='# Reference\nKeep field input on a recoverable error.\n',hash=value=>createHash('sha256').update(value).digest('hex');
 function server({corrupt=false,foreign=false}={}){const calls=[];return {calls,fetcher:async url=>{
  calls.push(url);const path=new URL(url).pathname;
@@ -24,6 +24,28 @@ function server({corrupt=false,foreign=false}={}){const calls=[];return {calls,f
  return new Response(data[path]||'missing',{status:Object.hasOwn(data,path)?200:404});
  }};}
 async function fixture(t){const root=await mkdtemp(join(tmpdir(),'hh-resource-test-'));t.after(()=>rm(root,{recursive:true,force:true}));const {directory}=await createRun({spec:structuredClone(sample),url:'http://127.0.0.1:3000',outputRoot:root,id:'resource1'});return {root,directory};}
+test('each unified or legacy index response is hashed once, preserving raw bytes and per-record hashes', async t => {
+  const ids = ['first', 'second', 'third'];
+  const resources = ids.map(id => ({id, name:id, type:'system', path:'systems/'+id+'.md', sha256:hash(id)}));
+  const version = hash('version');
+  const catalog = JSON.stringify({schemaVersion:1, version, resources}, null, 2) + '\n';
+  const legacy = {
+    '/design-archive/index.json': JSON.stringify(ids.map(slug => ({slug}))),
+    '/design-how/catalog.json': JSON.stringify({systems:ids.map(id => ({id, documents:[]}))}),
+    '/r/index.json': JSON.stringify({items:ids.map(name => ({name, registryDependencies:['/r/'+name+'.json']}))})
+  };
+  const expected = [catalog, ...Object.values(legacy)].map(hash);
+  const updates = t.mock.method(Hash.prototype, 'update');
+  const unified = await resourceIndex({fetcher:async () => new Response(catalog)});
+  assert.deepEqual(unified, resources.map(row => ({...row, expectedHash:row.sha256, indexHash:expected[0], catalogVersion:version})));
+  const fallback = await resourceIndex({fetcher:async url => {
+    const raw = legacy[new URL(url).pathname];
+    return raw ? new Response(raw) : new Response(null, {status:404});
+  }});
+  assert.deepEqual(fallback.map(row => row.indexHash), expected.slice(1).flatMap(digest => ids.map(() => digest)));
+  assert.equal(updates.mock.callCount(), 4);
+});
+
 test('resource search gets only indexes, then selection snapshots exactly the chosen full document in the existing run',async t=>{
  const s=server(),f=await fixture(t),results=await searchResources('form',{fetcher:s.fetcher});
  assert.equal(results[0].id,'design-md:example');assert.equal(s.calls.length,4);assert.ok(!s.calls.some(url=>url.endsWith('.md')));

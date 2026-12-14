@@ -4,7 +4,7 @@
 
 **Job:** “Show me the most important experience problem in my working product, fix it with my coding agent, and prove the result is better. When I add a new page, establish the design system first and keep the result consistent as the product evolves.”
 
-**Positioning:** Evidence-backed UI and product-experience improvement within an existing coding-agent workflow. The lightweight Skill is the primary entry. The Harness supplies replayable evidence, scoped execution and independent review, with the workbench available for inspection and history.
+**Positioning:** Evidence-backed UI and product-experience improvement within an existing coding-agent workflow. The lightweight Skill is the primary entry. The Harness supplies replayable evidence, scoped execution and independent review, with offline reports for inspection and history.
 
 **Initial deliverable:** Connect a runnable app, choose a key user task, and produce one evidence-backed improvement with a reviewable change and matched before/after proof. Measure setup time, model calls, retries, manual intervention and final acceptance before setting a time promise. Design-system extraction and new-surface composition remain optional wider flows. Continuous monitoring requires separate validation.
 

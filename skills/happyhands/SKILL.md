@@ -28,7 +28,7 @@ When a step fails, keep the run and its output. Fix the cause and repeat that st
 
 1. `HH doctor --repo REPO --url PREVIEW_URL`, then `HH agents`. If the user named an executor or reviewer that is not listed, stop and ask; see [agent adapters](references/agent-adapters.md) for declaring another CLI or API.
 2. Write three files outside the product repository: an Experience Spec with the user's actual task in `project.goal`/`project.task`, a Capture Plan for the states that task passes through (default, open, error, recovery), and a project config pointing at both. Field formats are in `experience.schema.json` and `capture-state.schema.json`.
-3. If the user asked for a specific change, also add it to the Spec as an authored finding with `origin:"authored-sample"` that cites their request. It is a requested change, not a defect.
+3. For a specific user request, record their words as evidence with `origin:"user-request"` and cite its ID in the corresponding finding's `evidenceIds`.
 4. `HH start --config PROJECT_CONFIG` prints the run directory. From here on, use the loop.
 
 Details for each stage, with examples, are in [workflow](references/workflow.md).

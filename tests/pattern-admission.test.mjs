@@ -4,7 +4,7 @@ import {mkdir,writeFile,readFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {fixture,png,files} from './helpers/pattern-fixture.mjs';
 import {fakeModel} from './helpers/pattern-model.mjs';
-import {runPatternReview} from '../packages/workbench/pattern-review.js';
+import {runPatternReview} from '../packages/review-tools/pattern-review.js';
 import {stagePatternAdmission,saveFoundationApproval,saveCapture,loadRun,withdrawJudgment,confirmFinding,savePlan} from '../packages/harness-core/store.js';
 import {readPatternAdmissions} from '../packages/harness-core/pattern-admission.js';
 import {foundationWithPatternAdmissions,foundationRuleFields} from '../packages/experience-core/foundation.js';

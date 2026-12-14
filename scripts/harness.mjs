@@ -5,12 +5,11 @@ import {evidenceLevel} from '../packages/harness-core/evidence-policy.js';
 import {runManagedVerification,runVerificationChecks} from '../packages/harness-core/run-verification.js';
 import {withdrawJudgment} from '../packages/harness-core/store.js';
 import {saveRunMemoryException} from '../packages/harness-core/store.js';
-import { request as httpRequest } from 'node:http';
-import { request as httpsRequest } from 'node:https';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { resolve, join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { homedir } from 'node:os';
+import runtime from '../package.json' with { type: 'json' };
 import { createRun, loadRun, runFilePath, captureOnce, saveCapture, confirmFinding, readRepairCandidates, savePlan, saveEvaluation, saveJudgment, saveOnboarding, saveDiagnosis, saveVisualReview, recordAbsentBaseline, saveFoundationApproval } from '../packages/harness-core/store.js';
 import { captureBrowser, captureBrowserPlan, DEFAULT_VIEWPORTS } from '../packages/harness-core/browser.js';
 import { evaluateCaptures, evaluateFirstRender } from '../packages/harness-core/evaluate.js';
@@ -132,41 +131,13 @@ async function cliWorkflowState(run) {
   }
 }
 
-// Optional workbench deep link. It is off by default and always goes to stderr:
-// it used to print on stdout ahead of the JSON, so `next` and `status` could not
-// be parsed by a caller that only reads stdout. Set HAPPYHANDS_WORKBENCH_LINK=1
-// to get the link back, for a terminal where the canvas is actually running.
-const SITE_URL = process.env.PD_SITE_URL || 'http://127.0.0.1:4190';
-async function printWorkbenchLink(runId, stage) {
-  if(process.env.PD_HARNESS_HEADLESS==='1'||process.env.HAPPYHANDS_WORKBENCH_LINK!=='1')return;
-  const url = `${SITE_URL}/apps/designer/?case=run:${runId}&view=canvas${stage ? `#stage=${stage}` : ''}`;
-  let alive = false;
-  try {
-    alive = await new Promise(resolveReady => {
-      const parsed = new URL(SITE_URL);
-      const request = (parsed.protocol === 'https:' ? httpsRequest : httpRequest)(parsed, {method:'HEAD',timeout:500}, response => { response.resume(); resolveReady(response.statusCode >= 200 && response.statusCode < 400); });
-      request.on('timeout', () => {request.destroy();resolveReady(false);});
-      request.on('error', () => resolveReady(false));
-      request.end();
-    });
-  } catch { /* not running */ }
-  const prefix = '  画布 → ';
-  if (process.stderr.isTTY && process.env.TERM !== 'dumb') {
-    process.stderr.write(`\x1b]8;;${url}\x07${prefix}${url}\x1b]8;;\x07\n`);
-  } else {
-    process.stderr.write(`${prefix}${url}\n`);
-  }
-  if (!alive) {
-    process.stderr.write(`  未启动 → 在 HappyHands 工程目录运行 npm run workbench\n`);
-  }
-}
-
 async function main() {
   const [requestedCommand, ...rest] = process.argv.slice(2);
   const command = ['--help', '-h'].includes(requestedCommand) ? 'help' : requestedCommand;
   if (!command || command === 'help') {
-    process.stdout.write(`HappyHands Harness v1.0.0 (workflow schema 0.1)
+    process.stdout.write(`HappyHands Harness v${runtime.version} (workflow schema 0.1)
 
+pnpm harness quickstart --repo DIRECTORY --url URL --task TEXT [--request TEXT] [--name TEXT] [--out DIRECTORY] [--browser chrome|msedge]
 pnpm harness init --spec FILE [--url URL] [--mode review|bootstrap] [--out DIRECTORY]
 pnpm harness start --config FILE [--out DIRECTORY]
 pnpm harness continue --run DIRECTORY --config FILE --reason TEXT [--out DIRECTORY]
@@ -180,7 +151,7 @@ pnpm harness experience --run DIRECTORY --phase context [--surface public-page|a
 pnpm harness experience --run DIRECTORY --phase audit|decision --input FILE
 pnpm harness check --run DIRECTORY [--url URL] [--plan FILE] [--states ID1,ID2] [--repo DIRECTORY] [--browser chrome|msedge] [--fast true]
 pnpm harness derive-routes --plan FILE --repo DIRECTORY [--out FILE]
-pnpm harness model-diagnose --run DIRECTORY [--model ID] [--language zh|en] [--agent ID] [--max-model-calls N] [--max-total-calls N] [--max-input-tokens N] [--max-output-tokens N] [--preflight-only true]
+pnpm harness model-diagnose --run DIRECTORY [--model ID] [--language zh|en] [--agent ID] [--max-model-calls N] [--max-total-calls N] [--max-input-tokens N] [--max-output-tokens N] [--retry-reason TEXT] [--preflight-only true]
 pnpm harness model-review --run DIRECTORY [--model ID] [--language zh|en] [--agent ID] [--max-model-calls N] [--resume-review true] [--max-total-calls N] [--max-input-tokens N] [--max-output-tokens N] [--retry-reason TEXT] [--preflight-only true] [--probe-vision true] [--prescreen-unchanged true]
 pnpm harness review-costs --run DIRECTORY
 pnpm harness review-budget --run DIRECTORY --input POLICY.json --reason TEXT
@@ -197,7 +168,8 @@ pnpm harness verify --run DIRECTORY --phase before|after [--repo DIRECTORY]
 pnpm harness attest --run DIRECTORY --input FILE
 pnpm harness confirm --run DIRECTORY --finding ID --verdict supported|stale --note TEXT
 pnpm harness plan --run DIRECTORY [--finding ID] (required for review)
-pnpm harness execute --run DIRECTORY --repo DIRECTORY [--agent ID] [--command PATH] [--model CODEX_MODEL]
+pnpm harness execute --run DIRECTORY --repo DIRECTORY [--agent self|ID] [--command PATH] [--model CODEX_MODEL]
+pnpm harness execute-finish --run DIRECTORY
 pnpm harness evaluate --run DIRECTORY
 pnpm harness judge --run DIRECTORY --decision accept|reject [--reason TEXT] (required for reject)
 pnpm harness withdraw-judgment --run DIRECTORY --reason TEXT
@@ -223,7 +195,9 @@ Before an experience audit, context starts with inspect. Use method for the prim
 After the audit, context returns the design-decision materials.
 
 export copies an allow-list of run files into a statically served folder; it never copies the Git worktree or the agent event log.
-init, capture and plan do not edit the target repository. execute explicitly starts the selected agent in a new Git worktree; it does not push or deploy, and a run whose agent touched the host repository is failed.
+init, capture and plan do not edit the target repository. execute starts the selected agent in a new Git worktree.
+With --agent self, edit only in the prepared worktree and run execute-finish to record the changes.
+Execution never pushes or deploys. A run fails if the agent modifies the host repository.
 
 A run is either a review run or a bootstrap run. onboard infers which by probing the entry routes: a route that
 renders gives a baseline to review, a route that is missing has to be built first. A bootstrap run has no baseline,
@@ -467,7 +441,6 @@ finding, and evaluate reports deterministic render checks without claiming an im
   if (command === 'status') {
     const run = await loadRun(directory);
     const state = await cliWorkflowState(run);
-    await printWorkbenchLink(run.manifest.id, state.stage);
     process.stdout.write(JSON.stringify({ ...run.manifest, workflow: state }, null, 2) + '\n');
   } else if (command === 'report') {
     const { buildRunReport } = await import('../packages/harness-core/report.js');
@@ -483,7 +456,6 @@ finding, and evaluate reports deterministic render checks without claiming an im
       const {diagnosisHash,unassessed,selected} = await readRepairCandidates(run, id,{allowUnassessed:true});
       authorizedFinding = {id, diagnosisHash,assessmentRequired:unassessed.length>0,evidenceId:selected[0].evidenceRefs[0]};
     }
-    await printWorkbenchLink(manifest.id, state.stage);
     const { nextCliCommand } = await import('../packages/harness-core/next-command.js');
     const { hasPendingSelfExecution } = await import('../packages/harness-core/runner.js');
     const pendingSelf = state.stage === 'needs-execution' && await hasPendingSelfExecution(directory);
@@ -582,13 +554,11 @@ finding, and evaluate reports deterministic render checks without claiming an im
     process.stdout.write(`Saved ${phase} ${options.plan ? 'task-state' : 'desktop/mobile'} captures in ${directory}\n`);
   } else if (command === 'confirm') {
     await confirmFinding(directory, required(options, 'finding'), required(options, 'verdict'), required(options, 'note'));
-    await printWorkbenchLink((await loadRun(directory)).manifest.id);
     process.stdout.write(`Recorded finding confirmation in ${directory}\n`);
   } else if (command === 'plan') {
     const run = await loadRun(directory);
     const bootstrap = run.manifest.mode === 'bootstrap';
     await savePlan(directory, bootstrap ? null : required(options, 'finding'));
-    await printWorkbenchLink((await loadRun(directory)).manifest.id);
     process.stdout.write(`Saved ${bootstrap ? 'first-render' : 'scoped'} brief in ${directory}\n`);
   } else if (command === 'execute') {
     const execution = await executeWithAgent({
@@ -602,7 +572,6 @@ finding, and evaluate reports deterministic render checks without claiming an im
       process.stdout.write(JSON.stringify(execution, null, 2) + '\n');
       return;
     }
-    await printWorkbenchLink(execution.branch.replace(/^pd\//, ""));
     process.stdout.write(JSON.stringify(execution, null, 2) + '\n');
     if (executionBlock({ execution })) process.exitCode = 1;
   } else if (command === 'execute-finish') {
@@ -619,7 +588,6 @@ finding, and evaluate reports deterministic render checks without claiming an im
       ? evaluateFirstRender(run.manifest.captures.after)
       : evaluateCaptures(run.manifest.captures.before, run.manifest.captures.after);
     await saveEvaluation(directory, evaluation);
-    await printWorkbenchLink((await loadRun(directory)).manifest.id);
     process.stdout.write(JSON.stringify(evaluation, null, 2) + '\n');
   } else if (command === 'check') {
     if (options.fast !== undefined && !['true', 'false'].includes(options.fast)) throw Error('--fast must be true or false.');
@@ -683,7 +651,6 @@ finding, and evaluate reports deterministic render checks without claiming an im
     console.log('Judgment withdrawn. Original decision and evidence retained; start a new run to reassess.');
   } else if (command === 'judge') {
     await saveJudgment(directory, required(options, 'decision'), options.reason ?? '');
-    await printWorkbenchLink((await loadRun(directory)).manifest.id);
     process.stdout.write(`Saved judgment in ${directory}\n`);
   } else {
     throw new Error(`Unknown command: ${command}`);

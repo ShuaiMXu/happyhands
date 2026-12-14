@@ -1,5 +1,5 @@
 import {buildGuidanceReadingPlan} from '../skill-core/guidance-reading-plan.js';
-import {defaultModelAgent} from './api-models.js';
+import {assertVisualInput,defaultModelAgent} from './api-models.js';
 import {assertCriterionFiles,criterionSourceChanges} from './criterion-source-evidence.js';
 import {CURRENT_EXPERIENCE_POLICY} from './experience-contract.js';
 import {reviewBatchKey} from './review-batch-key.js';
@@ -9,14 +9,14 @@ import {pageStructurePrompt,aggregateStructureReviews} from './page-structure-re
 import {confirmedRepairImpact,experienceFor,experienceGuidanceProfile,EXPERIENCE_INSTRUCTIONS} from './experience-orchestration.js';
 import {designSourceContext} from './design-sources.js';
 import {readRemediation,methodReviewPrompt,aggregateMethodChecks} from './remediation.js';
-import {readVerificationEvidence,readVerificationFile} from './verification.js';
+import {readVerificationEvidence,readVerificationFile,verificationHash} from './verification.js';
 import {readIncrementalCapturePlan} from './incremental-capture.js';
 import {readVisualReviewBinding} from './visual-review-binding.js';
 import {projectMemoryForReview,verifyReviewMemory} from './project-memory.js';
 import {visualReviewFor} from './workflow.js';
 import {reviewOrder,captureReviewStage} from '../experience-core/review-order.js';
 import {stageDesignGuidance,designGuidancePrompt,verifyDesignGuidanceSnapshot} from '../skill-core/design-guidance.js';
-import {readFile,writeFile,mkdir,realpath} from 'node:fs/promises';
+import {readFile,writeFile,mkdir,mkdtemp,realpath} from 'node:fs/promises';
 import {join,relative} from 'node:path';
 import {createHash} from 'node:crypto';
 import {captureEntries,captureKey} from './capture-state.js';
@@ -197,21 +197,26 @@ export function visualReviewBatches(manifest) {
 }
 
 async function runVisionTransportProbe(directory, options, probePath, probeHash) {
-  const probeDir = join(options.cwd, 'vision-probe');
-  await mkdir(probeDir, { recursive: true });
+  options.signal?.throwIfAborted();
+  await mkdir(options.cwd, { recursive: true });
+  const probeDir = await mkdtemp(join(options.cwd, 'vision-probe-'));
   const subDir = probePath.split('/')[0];
   await mkdir(join(probeDir, subDir), { recursive: true });
   const bytes = await readVerificationFile(directory, probePath, 24 * 1024 * 1024);
+  if (verificationHash(bytes) !== probeHash) throw Error('Vision probe input changed after planning.');
   const dims = pngDimensions(bytes);
   const localImg = join(probeDir, probePath);
   await writeFile(localImg, bytes);
   const resultPath = join(probeDir, 'probe-result.json');
   const args = ['exec', '-C', probeDir, '--skip-git-repo-check', '--ephemeral', '-s', 'read-only', '-c', 'project_doc_max_bytes=0', '--json', '-o', resultPath, '-i', localImg, '--', '-'];
-  const prompt = `Vision transport preflight probe. Inspect the single attached PNG image (${probePath}) using native vision input (never paste or encode image bytes as text). Reply ONLY with JSON: {"inspected":true,"reference":${JSON.stringify(probePath)},"width":${dims.width},"height":${dims.height}}\n`;
-  const probeKey = createHash('sha256').update(JSON.stringify({ kind: 'vision-probe@1', probePath, probeHash, modelIdentity: options.modelIdentity || null })).digest('hex');
+  const prompt = `Check the single attached PNG via native image input. Return only JSON with inspected (boolean), reference (${JSON.stringify(probePath)}), width and height (original pixel dimensions as integers). If unavailable, set inspected to false. Do not guess, use tools or emit image bytes.\n`;
   const command = process.env.WORKBENCH_CODEX || 'codex';
+  if (!options.generate.prepare && options.generate.visualCapability) assertVisualInput(await options.generate.visualCapability(undefined, probeDir));
   const invoke = options.generate.prepare ? await options.generate.prepare(command, args) : launchOpts => options.generate(command, args, launchOpts);
-  const callId = await reserveReviewCall(directory, { key: probeKey, stage: 'review:vision-probe', policy: options.costPolicy, modelIdentity: options.modelIdentity || null, retryReason: options.retryReason });
+  options.signal?.throwIfAborted();
+  const modelIdentity = invoke.model ? {...options.modelIdentity, model: invoke.model} : options.modelIdentity || null;
+  const probeKey = verificationHash({ kind: 'vision-probe@1', probePath, probeHash, modelIdentity });
+  const callId = await reserveReviewCall(directory, { key: probeKey, stage: 'review:vision-probe', policy: options.costPolicy, modelIdentity, retryReason: options.retryReason });
   const usage = reviewUsageCollector();
   let events = '', failure = null;
   try {
@@ -235,11 +240,14 @@ async function runVisionTransportProbe(directory, options, probePath, probeHash)
   if (usage.hasBase64TextLeak()) {
     throw Error('Vision probe detected base64-encoded PNG bytes in plain text output; fix the image input adapter before running full visual review.');
   }
-  const parsed = JSON.parse(await readFile(resultPath, 'utf8'));
-  if (!parsed || parsed.inspected !== true || parsed.reference !== probePath) {
-    throw Error('Vision probe did not confirm inspection of the attached image.');
+  const parsed = JSON.parse(await readVerificationFile(probeDir, 'probe-result.json', 16 * 1024));
+  if (!parsed || parsed.inspected !== true || parsed.reference !== probePath ||
+      parsed.width !== dims.width || parsed.height !== dims.height) {
+    throw Error('Vision probe could not confirm the attached PNG reference and exact pixel dimensions.');
   }
-  return { status: 'vision-probe-passed', probedOriginal: probePath, sha256: probeHash, dimensions: dims, callId, usage: usage.finish() };
+  return { status: 'vision-probe-passed', scope: 'attachment-metadata-only', visual: 'not-reviewed',
+    assurance: 'The response matched the PNG reference and dimensions. This does not prove that the model saw or reviewed the image.',
+    probedOriginal: probePath, sha256: probeHash, dimensions: dims, callId, usage: usage.finish() };
 }
 
 async function saveNativeReviewPlan(directory,options,{regionalCalls,crossCalls,unchangedCandidates=[]}){
@@ -277,16 +285,17 @@ async function saveNativeReviewPlan(directory,options,{regionalCalls,crossCalls,
   visualInput,
   visual:'not-reviewed',
   assurance:'Original PNG files checked locally. Adapter capability records configured image-input support. Actual delivery and inspection require an independent review.',
-  limitations:['Potential calls are an upper bound before valid batch recovery.','Token figures are resolution/byte estimates; use --probe-vision true to verify live single-image channel delivery before large runs.']
+  limitations:['Potential calls are an upper bound before valid batch recovery.','Token figures are estimates. A separate --probe-vision true call checks attachment metadata only and consumes one model call.']
  };
  await writeFile(join(options.cwd,'native-review-plan.json'),JSON.stringify(plan,null,2));return plan;
 }
 
 function assertGoalBoundCallCeiling(run,options,plan){
- if(run.manifest.experiencePolicy===CURRENT_EXPERIENCE_POLICY&&!options.preflightOnly&&!options.probeVision&&options.maxModelCalls===undefined&&options.costPolicy?.maxCalls===undefined&&plan.costs.policy.maxCalls===undefined)throw Error('A goal-bound review requires an explicit call ceiling: configure review-budget or --max-model-calls before invoking models. The prepared plan is retained.');
+ if(run.manifest.experiencePolicy===CURRENT_EXPERIENCE_POLICY&&!options.preflightOnly&&options.maxModelCalls===undefined&&options.costPolicy?.maxCalls===undefined&&plan.costs.policy.maxCalls===undefined)throw Error('A goal-bound review requires an explicit call ceiling: configure review-budget or --max-model-calls before invoking models.');
 }
 
 export async function runAiVisualReview(directory, options) {
+  if(options.preflightOnly&&options.probeVision)throw Error('--preflight-only and --probe-vision are mutually exclusive. A vision probe consumes one model call.');
   if(options.costPolicy!==undefined)assertCostPolicy(options.costPolicy);
   options={...options,invocationBudget:{limit:options.maxModelCalls,started:0}};
   const run=await loadRun(directory);
@@ -306,7 +315,7 @@ export async function runAiVisualReview(directory, options) {
     run.retryAttempt=await prepareEvidenceRetry(run,active,options.evidenceRetry);
     run.previousReview=(await readVisualReviewBinding(run,active,{requireBound:true})).review;
   }else if(active&&(options.retry||options.retryOnProtocolChange)){
-    run.retryAttempt=await prepareProtocolRetry(run,active,{reason:options.retry?.reason||'Explicit workbench re-review request after protocol upgrade.',optional:!options.retry});
+    run.retryAttempt=await prepareProtocolRetry(run,active,{reason:options.retry?.reason||'Explicit re-review request after protocol upgrade.',optional:!options.retry});
     if(run.retryAttempt)run.previousReview=(await readVisualReviewBinding(run,active,{requireBound:true})).review;
   }
   if(active&&!run.retryAttempt){const cached=(await readVisualReviewBinding(await loadRun(directory),active)).review;if(!options.preflightOnly&&!options.probeVision)return cached;}
@@ -318,6 +327,7 @@ export async function runAiVisualReview(directory, options) {
     const firstOriginal=Object.keys(inputHashes)[0];
     if(!firstOriginal)throw Error('Vision probe requires at least one captured original screenshot.');
     assertReviewCallBudget(options.maxModelCalls,1);
+    assertGoalBoundCallCeiling(run,options,{costs:await reviewCostReport(directory)});
     return runVisionTransportProbe(directory,options,firstOriginal,inputHashes[firstOriginal]);
   }
   const counterSources=new Set((run.manifest.reviewAttachments||[]).filter(item=>run.retryAttempt?.evidenceIds?.includes(item.id)).map(item=>item.screenshot));
@@ -347,7 +357,7 @@ export async function runAiVisualReview(directory, options) {
   if(originalCount<=12&&!hasOverview){
     const captures=Object.fromEntries(['before','after'].map(phase=>[phase,effectiveManifest.captures[phase]?{states:batches.flatMap(batch=>batch[phase])}:null]));
     const reviewStage=batches.length>1?'normal-layout-then-interaction':batches[0]?.reviewStage;
-    if(!active||run.retryAttempt)assertReviewCallBudget(options.maxModelCalls,options.resumeIdentity?0:1);
+    if(!active||run.retryAttempt)assertReviewCallBudget(options.maxModelCalls,options.preflightOnly||options.resumeIdentity?0:1);
     const preflight=await saveNativeReviewPlan(directory,options,{regionalCalls:1,crossCalls:0,unchangedCandidates});assertGoalBoundCallCeiling(run,options,preflight);if(options.preflightOnly)return {status:'preflight-only',plan:preflight};
     if(!unchangedRecords.length){
       return reviewBatch(directory,{...run,manifest:{...run.manifest,captures}},{...options,reviewStage,plannedManifest:run.manifest});
@@ -371,7 +381,7 @@ export async function runAiVisualReview(directory, options) {
     const actual=pngDimensions(await readFile(runFilePath(directory,entry.screenshot)));
     if(actual.width!==entry.screenshotSize.width||actual.height!==entry.screenshotSize.height)throw Error('Whole-page screenshot dimensions do not match capture metadata: '+entry.screenshot);
   }
-  if(!active||run.retryAttempt)assertReviewCallBudget(options.maxModelCalls,options.resumeIdentity?0:batches.length+(whole.ready?1:0));
+  if(!active||run.retryAttempt)assertReviewCallBudget(options.maxModelCalls,options.preflightOnly||options.resumeIdentity?0:batches.length+(whole.ready?1:0));
   const preflight=await saveNativeReviewPlan(directory,options,{regionalCalls:batches.length,crossCalls:whole.ready?1:0,unchangedCandidates});assertGoalBoundCallCeiling(run,options,preflight);if(options.preflightOnly)return {status:'preflight-only',plan:preflight};
   for(const [index,batch] of batches.entries()){
     options.signal.throwIfAborted();

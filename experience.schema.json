@@ -274,6 +274,7 @@
           "origin": {
             "enum": [
               "authored-sample",
+              "user-request",
               "source-code",
               "public-page",
               "browser"

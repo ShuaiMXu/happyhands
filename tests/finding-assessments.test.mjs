@@ -10,22 +10,26 @@ import {createRun,loadRun,saveCapture,saveDiagnosis,saveFindingAssessment,saveRe
 import {diagnoseProduct} from '../packages/harness-core/diagnose-product.js';
 import {diagnoseRun,overridePriority} from '../packages/harness-core/diagnosis.js';
 import {readFindingAssessments} from '../packages/harness-core/finding-assessments.js';
+import {buildQuickstartInputs,requestEvidence} from '../packages/harness-core/quickstart.js';
 import {workflowState} from '../packages/harness-core/workflow.js';
-import {reviewPrimaryAction} from '../packages/harness-core/primary-action.js';
 import {buildRunReport} from '../packages/harness-core/report.js';
 import {exportRun} from '../packages/harness-core/export.js';
 import {savePlan,verifiedExecutionBrief} from '../packages/harness-core/store.js';
 import sample from '../examples/happyclaw-site/experience.json' with {type:'json'};
+import authoredSample from '../examples/vibe-coded-app/experience.json' with {type:'json'};
 
 const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aZ1sAAAAASUVORK5CYII=','base64');
-async function fixture(t,{raw=false,referenceLineEnding='native'}={}){
+async function fixture(t,{raw=false,referenceLineEnding='native',input}={}){
  const root=await mkdtemp(join(tmpdir(),'finding-assessment-'));t.after(()=>rm(root,{recursive:true,force:true}));
- const spec=structuredClone(sample);spec.findings=[];spec.evidence=[];
+ const spec=structuredClone(input??{...sample,findings:[],evidence:[]});
  const {directory}=await createRun({spec,url:'http://localhost',outputRoot:root});
  await mkdir(join(directory,'before'));await writeFile(join(directory,'before/desktop.png'),png);
  await saveCapture(directory,'before',{viewports:{desktop:{screenshot:'before/desktop.png',width:1,height:1,status:200,dom:{controls:[],actions:[],horizontalOverflow:false}}}});
  let diagnosis;
- if(raw){
+ if(input){
+  diagnosis=diagnoseRun({run:await loadRun(directory)});
+  await saveDiagnosis(directory,diagnosis);
+ }else if(raw){
   diagnosis=diagnoseRun({run:await loadRun(directory)});
   diagnosis.findings.push({id:'RAW-SIZE',title:'Small measured target',rootKey:'raw-size',evidenceRefs:['capture:before:desktop'],sources:[{type:'deterministic',id:'target-size'}],verificationStatus:'review-target',impact:3,confidence:5,effort:1,priority:15,proposal:'Enlarge the measured target'});
   await saveDiagnosis(directory,diagnosis);
@@ -43,7 +47,7 @@ async function fixture(t,{raw=false,referenceLineEnding='native'}={}){
    await writeFile(join(cwd,'result.json'),JSON.stringify({status:'complete',summary:'Synthetic two-candidate diagnosis',screenshotRefs:['before/desktop.png'],limitations:['Protocol fixture only, not actual UI evidence.'],findings:['First','Second'].map(title=>({title,observation:'Synthetic observed action',proposal:'Synthetic scoped repair',confidence:'high',impact:3,effort:1,screenshotRefs:['before/desktop.png'],findingBasis}))}));
   }});
  }
- if(!raw)assert.equal(diagnosis.findings.length,2,'The synthetic model fixture must pass actual citation admission before testing repair judgments.');
+ if(!raw&&!input)assert.equal(diagnosis.findings.length,2,'The synthetic model fixture must pass actual citation admission before testing repair judgments.');
  return {directory,root,diagnosis,ids:diagnosis.findings.map(item=>item.id)};
 }
 const assess=(directory,diagnosis,id,verdict,note='Synthetic observed behavior and checked alternatives')=>saveFindingAssessment(directory,{findingId:id,verdict,note,evidenceRefs:diagnosis.findings.find(item=>item.id===id).evidenceRefs});
@@ -144,7 +148,7 @@ test('the authorized CLI next step requests operator judgment without another mo
  const pending=await invoke('next','--run',directory);
  assert.equal(pending.cli.actor,'agent');
  assert.deepEqual(pending.cli.steps.map(step=>step.argv[0]),['finding-assess','finding-assess']);
- assert.equal(reviewPrimaryAction((await loadRun(directory)).manifest).kind,'agent-command');
+ assert.equal(pending.next,'finding-assess');
  const next=await invoke('next','--run',directory,'--authorized-finding',ids[0]);
  assert.equal(next.cli.actor,'agent');assert.equal(next.cli.steps[0].argv[0],'finding-assess');
  assert.ok(next.cli.steps[0].argv.includes(diagnosis.findings[0].evidenceRefs[0]));
@@ -153,7 +157,7 @@ test('the authorized CLI next step requests operator judgment without another mo
  assert.equal(judged.cli.steps[0].argv[0],'repair-scope');
 });
 
-test('an authored hypothesis needs judgment; a cited explicit user request retains its own path',async t=>{
+test('a diagnosis cannot turn an observation into a request without a matching intake record',async t=>{
  const {directory,diagnosis}=await fixture(t,{raw:true});
  const finding=diagnosis.findings[0];finding.verificationStatus='authored-candidate';finding.sources=[{type:'experience-spec',id:finding.id}];
  await saveDiagnosis(directory,diagnosis);
@@ -161,8 +165,67 @@ test('an authored hypothesis needs judgment; a cited explicit user request retai
  const evidence=diagnosis.evidence.find(item=>item.id===finding.evidenceRefs[0]);
  evidence.type='authored-observation';evidence.source='authored-sample';evidence.observation='Synthetic user explicitly requests this design change.';
  await saveDiagnosis(directory,diagnosis);
- await saveRepairScope(directory);
- assert.deepEqual((await loadRun(directory)).manifest.repair.findingIds,[finding.id]);
+ await assert.rejects(saveRepairScope(directory),/Assess candidates before repair-scope/);
+ evidence.source='user-request';
+ await saveDiagnosis(directory,diagnosis);
+ await assert.rejects(saveRepairScope(directory),/Assess candidates before repair-scope/);
+});
+
+test('authored sample observations need assessment even with --all or exact authorization',async t=>{
+ const {directory}=await fixture(t,{input:authoredSample});
+ const cli=fileURLToPath(new URL('../scripts/harness.mjs',import.meta.url));
+ const invoke=(...args)=>promisify(execFile)(process.execPath,[cli,...args,'--run',directory]);
+ const pending=(await loadRun(directory)).manifest.diagnosisState.assessmentCandidates;
+ assert.deepEqual(pending.map(item=>item.id).sort(),['F1','F2']);
+ const next=JSON.parse((await invoke('next','--authorized-finding','F1')).stdout);
+ assert.equal(next.cli.steps[0].argv[0],'finding-assess');
+ await assert.rejects(invoke('repair-scope','--all','true'),/Assess candidates before repair-scope/);
+ await assert.rejects(saveRepairScope(directory,{findingId:'F1'}),/Assess candidates before repair-scope/);
+ assert.equal((await loadRun(directory)).manifest.confirmation,null);
+});
+
+test('only the exact quickstart request bypasses assessment, including legacy quickstart specs',async t=>{
+ const request='Keep the calendar\nand show the next renewal date';
+ for(const legacy of [false,true]){
+  const {spec}=buildQuickstartInputs({repo:'.',url:'http://localhost',task:'Review renewals',request});
+  assert.equal(spec.evidence[0].origin,'user-request');
+  if(legacy)spec.evidence[0].origin='authored-sample';
+  spec.evidence.push(...authoredSample.evidence);
+  spec.findings.push(...structuredClone(authoredSample.findings));
+  spec.findings.find(item=>item.id==='F1').evidenceIds.push('E-request');
+  assert.deepEqual(requestEvidence(spec).map(item=>item.observation),['User request: '+request]);
+  const {directory,diagnosis}=await fixture(t,{input:spec});
+  const pending=(await loadRun(directory)).manifest.diagnosisState.assessmentCandidates;
+  assert.deepEqual(pending.map(item=>item.id).sort(),['F1','F2']);
+  await assert.rejects(saveRepairScope(directory),/Assess candidates before repair-scope/);
+  await assert.rejects(saveRepairScope(directory,{findingId:'F1'}),/Assess candidates before repair-scope/);
+  for(const [findingId,mutate] of [
+   ['REQUEST',draft=>draft.evidence[0].observation='Different user request'],
+   ['REQUEST',draft=>draft.findings.find(item=>item.id==='REQUEST').proposal='A different change'],
+   ['REQUEST',draft=>draft.findings.find(item=>item.id==='REQUEST').evidenceRefs=['spec:E1']],
+   ['F1',draft=>draft.findings.find(item=>item.id==='F1').evidenceRefs=['spec:E-request']]
+  ]){
+   const draft=structuredClone(diagnosis);
+   mutate(draft);
+   await saveDiagnosis(directory,draft);
+   await assert.rejects(saveRepairScope(directory,{findingId}),/Assess candidates before repair-scope/);
+  }
+  await saveDiagnosis(directory,diagnosis);
+  await saveRepairScope(directory,{findingId:'REQUEST'});
+  const run=await loadRun(directory);
+  assert.deepEqual(run.manifest.repair.findingIds,['REQUEST']);
+  assert.equal(run.manifest.findingAssessments,undefined);
+  assert.equal(run.manifest.confirmation.authority,'user-delegated');
+ }
+});
+
+test('one user request cannot authorize multiple hand-authored observations',async t=>{
+ const input=structuredClone(authoredSample);
+ input.evidence.push({id:'ask',origin:'user-request',state:'page',observation:'Keep the calendar'});
+ for(const item of input.findings)item.evidenceIds=['ask'];
+ const {directory}=await fixture(t,{input});
+ assert.deepEqual((await loadRun(directory)).manifest.diagnosisState.assessmentCandidates.map(item=>item.id).sort(),['F1','F2']);
+ await assert.rejects(saveRepairScope(directory),/Assess candidates before repair-scope/);
 });
 
 test('a changed judgment record blocks execution after scope and plan are bound',async t=>{

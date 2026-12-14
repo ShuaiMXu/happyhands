@@ -4,10 +4,10 @@ import {access,mkdtemp,mkdir,writeFile,readFile,rm,rename,realpath} from 'node:f
 import {join,dirname} from 'node:path';
 import {tmpdir} from 'node:os';
 import {createRun,confirmFinding,saveCapture,saveEvaluation,loadRun,saveOnboarding,saveDiagnosis,saveRunMemoryException,savePlan} from '../packages/harness-core/store.js';
-import {projectMemory} from '../packages/workbench/memory.js';
+import {projectMemory} from '../packages/harness-core/memory.js';
 import {diagnoseRun} from '../packages/harness-core/diagnosis.js';
 import {exportRun} from '../packages/harness-core/export.js';
-import {runAiVisualReview,visualReviewBatches} from '../packages/workbench/ai-review.js';
+import {runAiVisualReview,visualReviewBatches} from '../packages/harness-core/ai-review.js';
 const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aZ1sAAAAASUVORK5CYII=','base64');
 async function fixture(t,afterFields={}){const root=await mkdtemp(join(tmpdir(),'ai-review-'));t.after(()=>rm(root,{recursive:true,force:true}));const spec=JSON.parse(await readFile(new URL('../examples/happyclaw-site/experience.json',import.meta.url)));const run=await createRun({spec,url:'http://localhost',outputRoot:root,id:'review-test'});for(const phase of ['before','after']){if(phase==='after')await confirmFinding(run.directory,spec.findings[0].id,'supported','QA fixture scope');await mkdir(join(run.directory,phase));await writeFile(join(run.directory,phase,'desktop.png'),png);await saveCapture(run.directory,phase,{viewports:{desktop:{screenshot:`${phase}/desktop.png`,...(phase==='after'?afterFields:{})}}});}await saveEvaluation(run.directory,{status:'fixture'});const cwd=join(root,'reviewer');await mkdir(cwd);return {run,cwd};}
 const result={verdict:'needs-evidence',screenshotRefs:['before/desktop.png','after/desktop.png'],findings:[],rationale:'Images do not show a usable interface.',limitations:['Test fixture images only']};
@@ -240,7 +240,7 @@ test('regional sessions retain the task but have explicit local responsibility',
  }});assert.equal(regions,3);
 });
 test('scope originals join the final session via explicit evidence and verified source, never titles',async t=>{
- const {scopeReviewCaptures}=await import('../packages/workbench/ai-review.js');
+ const {scopeReviewCaptures}=await import('../packages/harness-core/ai-review.js');
  const entry=(phase,id,file='src/Task.jsx',verified=true)=>({phase,entry:{stateId:id,configurationId:'mobile',screenshot:`${phase}/${id}--mobile.png`,region:{verification:verified?'unique-visible-selector-and-shared-source-anchor':null,source:{file}}}});
  const frames=[entry('before','task'),entry('after','task'),entry('before','task-end'),entry('after','task-end'),entry('after','unverified','src/Task.jsx',false),entry('after','unrelated','src/Other.jsx')];
  const run={spec:{findings:[{id:'TASK',title:'Unrelated',evidenceIds:['E']}],evidence:[{id:'E',state:'task',observation:'Observed task'}]},manifest:{confirmation:{verdict:'supported',findingId:'TASK'},captures:{before:{states:frames.filter(item=>item.phase==='before').map(item=>item.entry)},after:{states:frames.filter(item=>item.phase==='after').map(item=>item.entry)}}}};
@@ -275,7 +275,7 @@ test('each regional session and the final session receive the original confirmed
 });
 
 test('regional task evidence union deduplicates without losing local states and rejects oversized scope',async()=>{
- const {regionalTaskCaptures}=await import('../packages/workbench/ai-review.js');
+ const {regionalTaskCaptures}=await import('../packages/harness-core/ai-review.js');
  const entry=index=>({stateId:`state${index}`,configurationId:'desktop',screenshot:`before/state${index}--desktop.png`});
  const before=Array.from({length:12},(_,index)=>entry(index)),batch={before,after:[]};
  const scope=Array.from({length:13},(_,index)=>({phase:'before',entry:entry(index+11)}));
@@ -284,7 +284,7 @@ test('regional task evidence union deduplicates without losing local states and 
 });
 
 test('explicit actions inside a verified scope include landing states only in the matching capture context',async()=>{
- const {scopeReviewCaptures}=await import('../packages/workbench/ai-review.js');
+ const {scopeReviewCaptures}=await import('../packages/harness-core/ai-review.js');
  const state=(id,options={})=>({stateId:id,configurationId:'mobile',start:{url:'http://localhost:4321/'},...options});
  const states=[state('open',{region:{selector:'#menu',verification:'unique-visible-selector-and-shared-source-anchor',source:{file:'src/Header.astro'}}}),state('land',{actions:[{type:'click',scope:'#menu',role:'link',name:'Go'}]}),state('different-route',{start:{url:'http://localhost:4321/other'},actions:[{type:'click',scope:'#menu'}]}),state('different-device',{configurationId:'desktop',actions:[{type:'click',scope:'#menu'}]}),state('unscoped',{actions:[{type:'click',role:'button',name:'menu'}]}),state('unknown-context',{start:undefined,actions:[{type:'click',scope:'#menu'}]})];
  const run={spec:{findings:[{id:'FIX',evidenceIds:['E']}],evidence:[{id:'E',state:'skill',observation:JSON.stringify({type:'skill-evidence',value:{state:'open'}})}]},manifest:{confirmation:{verdict:'supported',findingId:'FIX'},captures:Object.fromEntries(['before','after'].map(phase=>[phase,{states:states.map(item=>({...item,screenshot:`${phase}/${item.stateId}.png`}))}]))}};
@@ -435,9 +435,57 @@ test('headless visual preflight with an unknown API model keeps originals and re
  assert.equal(preview.plan.visual,'not-reviewed');
  assert.equal(preview.plan.originals.length,2);
  await assert.rejects(headlessModel(options),{code:'MODEL_VISION_NOT_READY'});
+ await assert.rejects(headlessModel({...options,probeVision:true}),{code:'MODEL_VISION_NOT_READY'});
  assert.equal((await reviewCostReport(run.directory)).totals.calls,0);
  assert.equal((await loadRun(run.directory)).manifest.visualReviews.length,0);
  assert.deepEqual(await readFile(join(run.directory,'before/desktop.png')),png);
+});
+
+test('vision probe rejects free preflight and zero budget before any call or reservation',async t=>{
+ const {headlessModel}=await import('../packages/harness-core/headless-models.js');
+ const {reviewCostReport}=await import('../packages/harness-core/review-costs.js');
+ const {run}=await fixture(t);
+ let calls=0;
+ const options={directory:run.directory,phase:'review',agent:'codex',probeVision:true,
+   inspectCodex:async()=>({model:'fake-vision',modalities:['text','image']}),generate:async()=>{calls++;}};
+ await assert.rejects(headlessModel({...options,preflightOnly:true}),/--preflight-only and --probe-vision/);
+ await assert.rejects(headlessModel({...options,maxModelCalls:0}),/budget exceeded/);
+ assert.equal(calls,0);
+ assert.equal((await reviewCostReport(run.directory)).totals.calls,0);
+});
+
+test('vision probe checks unprompted PNG dimensions and never grants visual review',async t=>{
+ const {reviewCostReport}=await import('../packages/harness-core/review-costs.js');
+ const {run,cwd}=await fixture(t);
+ const options={cwd,probeVision:true,maxModelCalls:1,generate:async(_cmd,args,{input,onOutput})=>{
+   assert.doesNotMatch(input,/\d|"inspected"\s*:/);
+   const image=await readFile(args[args.indexOf('-i')+1]);
+   assert.deepEqual(image,png);
+   onOutput(JSON.stringify({type:'turn.completed',usage:{input_tokens:120,cached_input_tokens:0,output_tokens:15}})+'\n');
+   await writeFile(args[args.indexOf('-o')+1],JSON.stringify({inspected:true,reference:'before/desktop.png',width:image.readUInt32BE(16),height:image.readUInt32BE(20)}));
+ }};
+ const probe=await runAiVisualReview(run.directory,options);
+ assert.equal(probe.status,'vision-probe-passed');
+ assert.equal(probe.scope,'attachment-metadata-only');
+ assert.equal(probe.visual,'not-reviewed');
+ assert.equal((await loadRun(run.directory)).manifest.visualReviews.length,0);
+ await assert.rejects(runAiVisualReview(run.directory,options),/already completed/);
+ assert.equal((await reviewCostReport(run.directory)).totals.calls,1);
+});
+
+test('vision probe rejects wrong or missing dimensions while retaining actual spend',async t=>{
+ const {reviewCostReport}=await import('../packages/harness-core/review-costs.js');
+ for(const dimensions of [{width:5555,height:7777},{width:1},{width:'1',height:1}]){
+   const {run,cwd}=await fixture(t);
+   await assert.rejects(runAiVisualReview(run.directory,{cwd,probeVision:true,maxModelCalls:1,generate:async(_cmd,args,{onOutput})=>{
+     onOutput(JSON.stringify({type:'turn.completed',usage:{input_tokens:120,cached_input_tokens:0,output_tokens:15}})+'\n');
+     await writeFile(args[args.indexOf('-o')+1],JSON.stringify({inspected:true,reference:'before/desktop.png',...dimensions}));
+   }}),/exact pixel dimensions/);
+   const report=await reviewCostReport(run.directory);
+   assert.equal(report.totals.calls,1);
+   assert.equal(report.totals.inputTokens,120);
+   assert.equal((await loadRun(run.directory)).manifest.visualReviews.length,0);
+ }
 });
 
 test('batch recovery reuses three bound regional results and spends only on the missing cross review',async t=>{
@@ -475,11 +523,16 @@ test('an existing whole-page review does not replace the requested capability pr
  assert.deepEqual((await loadRun(run.directory)).manifest.visualReviews,previous);
 });
 
-test('native preflight prepares the complete bound image plan without invoking or reserving a model',async t=>{
- const {run,cwd}=await wholeFixture(t);let calls=0;
- const result=await runAiVisualReview(run.directory,{cwd,preflightOnly:true,signal:new AbortController().signal,generate:async()=>{calls++;}});
- assert.equal(calls,0);assert.equal(result.status,'preflight-only');assert.equal(result.plan.originals.length,34);assert.equal(result.plan.potentialModelCalls,4);assert.equal((await loadRun(run.directory)).manifest.reviewCosts,undefined);
-});
+for (const [scope,setup,planned] of [['scoped',fixture,1],['whole-page',wholeFixture,4]]) {
+ test(`initial ${scope} preflight with zero budget reports the full plan without reserving a call`,async t=>{
+  const {run,cwd}=await setup(t);
+  const preview=await runAiVisualReview(run.directory,{cwd,preflightOnly:true,maxModelCalls:0,signal:new AbortController().signal,generate:()=>assert.fail('Preflight invoked the model')});
+  assert.equal(preview.status,'preflight-only');
+  assert.equal(preview.plan.potentialModelCalls,planned);
+  if(scope==='whole-page')assert.equal(preview.plan.originals.length,34);
+  assert.equal((await loadRun(run.directory)).manifest.reviewCosts,undefined);
+ });
+}
 test('changed protocol or runtime identity never reuses a stale raw batch',async t=>{
  const {run,cwd}=await fixture(t);let calls=0;
  const execute=identity=>runAiVisualReview(run.directory,{cwd:cwd+'-'+identity,resumeIdentity:{model:'synthetic',version:identity},signal:new AbortController().signal,generate:async(c,a,o)=>{calls++;await generator({...result,screenshotRefs:['after/desktop.png']})(c,a,o);}});
@@ -490,6 +543,7 @@ test('new goal-bound execution requires a ceiling, but preflight remains free',a
  const {run,cwd}=await fixture(t),loaded=await loadRun(run.directory);loaded.manifest.experiencePolicy='task-design-review@2';await writeFile(join(run.directory,'run.json'),JSON.stringify(loaded.manifest));let calls=0;
  const opts={cwd,signal:new AbortController().signal,generate:async()=>{calls++;}};
  const preview=await runAiVisualReview(run.directory,{...opts,preflightOnly:true});assert.equal(preview.status,'preflight-only');
+ await assert.rejects(runAiVisualReview(run.directory,{...opts,probeVision:true}),/explicit call ceiling/);
  await assert.rejects(runAiVisualReview(run.directory,opts),/explicit call ceiling/);assert.equal(calls,0);assert.equal((await loadRun(run.directory)).manifest.reviewCosts,undefined);
 });
 

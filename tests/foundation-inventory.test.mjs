@@ -27,7 +27,7 @@ async function fixture(t, id, spec) {
   return { repo, directory: run.directory };
 }
 
-test('proactive inventory materializes observed design candidates for the workbench', async t => {
+test('proactive inventory materializes observed design candidates for review', async t => {
   const spec = structuredClone(sample);
   delete spec.designFoundation;
   const { repo, directory } = await fixture(t, 'auto-foundation', spec);

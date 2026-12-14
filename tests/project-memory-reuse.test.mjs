@@ -6,7 +6,7 @@ import {join} from 'node:path';
 import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 import sample from '../examples/happyclaw-site/experience.json' with {type:'json'};
-import {projectMemory} from '../packages/workbench/memory.js';
+import {projectMemory} from '../packages/harness-core/memory.js';
 import {verifyProjectMemory,stageProjectMemory,readRunMemoryExceptions,projectMemoryDigest} from '../packages/harness-core/project-memory.js';
 import {createRun,saveOnboarding,saveCapture,confirmFinding,savePlan,loadRun,saveRunMemoryException,beginExecutionContext} from '../packages/harness-core/store.js';
 import {executeWithAgent} from '../packages/harness-core/runner.js';

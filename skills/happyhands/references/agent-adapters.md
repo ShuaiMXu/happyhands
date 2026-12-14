@@ -3,7 +3,7 @@
 HappyHands needs two kinds of help:
 
 - **execute** edits the isolated worktree (`HH execute --agent ID`).
-- **model** runs a read-only session that looks at screenshots and returns JSON. Baseline diagnosis, visual review and pattern review use it (`HH model-diagnose --agent ID`, `HH model-review --agent ID`, or `HAPPYHANDS_MODEL_AGENT=ID` for the workbench).
+- **model** runs a read-only session for screenshot diagnosis and independent visual review. Use `HH model-diagnose --agent ID` or `HH model-review --agent ID`. Set `HAPPYHANDS_MODEL_AGENT=ID` to choose the default.
 
 The two can differ. Executing with one tool and reviewing with another gives a more independent review.
 

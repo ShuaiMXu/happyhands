@@ -1,4 +1,3 @@
-import {waitForJob} from './helpers/wait-for-job.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {mkdtemp,mkdir,readFile,writeFile,rm} from 'node:fs/promises';
@@ -14,11 +13,11 @@ import {repositoryFingerprint,repositoryInputHash} from '../packages/harness-cor
 import {readRepositoryInputs} from '../packages/harness-core/repository-inputs.js';
 import {criterionSourceChanges} from '../packages/harness-core/criterion-source-evidence.js';
 import {exportRun} from '../packages/harness-core/export.js';
-import {createWorkbench} from '../packages/workbench/service.js';
+import {workflowState} from '../packages/harness-core/workflow.js';
 import {captureEntries,configurationsForState,captureKey} from '../packages/harness-core/capture-state.js';
 import {readIncrementalCapturePlan,writeIncrementalCapturePlan,assertIncrementalRecapture,selectedCapturePlan} from '../packages/harness-core/incremental-capture.js';
-import {runAiVisualReview} from '../packages/workbench/ai-review.js';
-import {verificationHash} from '../packages/harness-core/verification.js';
+import {runAiVisualReview} from '../packages/harness-core/ai-review.js';
+import {CURRENT_EXPERIENCE_POLICY} from '../packages/harness-core/experience-contract.js';
 import {executeWithAgent} from '../packages/harness-core/runner.js';
 const exec=promisify(execFile),png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aZ1sAAAAASUVORK5CYII=','base64');
 async function plannedFixtureCapture({directory,phase,plan}){
@@ -74,27 +73,31 @@ test('current delta compares the accepted source contents instead of the old exe
   assert.match(plan.scope,/no route or state is marked reviewed/);
 });
 
-test('onboarding captures only declared affected states and later changes cannot escape that scope',async t=>{
+async function bindIncrementalPlan({root,repo,parent},plan,id){
+  const delta=await verifiedIncrementalDelta(parent,repo,{source:sample.project.source,plan});
+  const incrementalReview=incrementalReviewPlan(parent,parent.spec.designFoundation,delta);
+  const run=await createRun({spec:structuredClone(sample),url:'http://localhost:4321/',outputRoot:join(root,'.harness','runs'),id,experiencePolicy:CURRENT_EXPERIENCE_POLICY});
+  const incrementalCapturePlan=await writeIncrementalCapturePlan(run,plan,delta);
+  await saveOnboarding(run.directory,{repository:{root:repo,commit:delta.current.commit},parentRunId:parent.manifest.id,incrementalReview,incrementalCapturePlan});
+  return loadRun(run.directory);
+}
+
+test('incremental capture retains only declared affected states and later changes cannot escape that scope',async t=>{
   const plan={schemaVersion:'0.1',adapter:'web',configurations:[{id:'desktop',viewport:{width:1280,height:800}},{id:'mobile',viewport:{width:390,height:844}}],states:[{id:'home',sourceEntries:['src/pages/index.js'],start:{url:'http://localhost:4321/'},actions:[]},{id:'about',sourceEntries:['src/pages/about.js'],start:{url:'http://localhost:4321/about'},actions:[]}]};
-  const {root,repo,git,parent}=await fixture(t,{plan,packageConfig:true}),configPath=join(root,'project.json');
-  await writeFile(join(root,'experience.json'),JSON.stringify(sample));await writeFile(join(root,'capture-plan.json'),JSON.stringify(plan));
-  const approval={proposalId:'synthetic-existing-plan'};
-  await writeFile(configPath,JSON.stringify({version:'0.1',repo,spec:'experience.json',url:'http://localhost:4321',capturePlan:'capture-plan.json',reviewPlanApproval:approval}));
-  await saveOnboarding(parent.directory,{...parent.manifest.onboarding,config:{capturePlanDigest:verificationHash(JSON.stringify(plan)),reviewPlanApproval:approval}});
+  const context=await fixture(t,{plan,packageConfig:true}),{root,repo,git}=context;
   await writeFile(join(repo,'src','components','Button.js'),'export const Button = "Current";');await git('add','.');await git('commit','-qm','Current source');
-  const requested=[];let driftAtPreview=false;
-  const service=createWorkbench(root,{generate:async()=>{throw Error('Synthetic test: no external model process');},waitForPreview:async()=>{if(driftAtPreview)await writeFile(join(repo,'node_modules','preset','tsconfig.json'),'{"compilerOptions":{"strict":true}}');return {status:200};},captureBrowserPlan:async options=>{requested.push(options.plan);return plannedFixtureCapture(options);}});t.after(()=>service.close());
-  const job=await service.onboard({configPath,originRunId:parent.manifest.id});let terminal;
-  terminal=await waitForJob(service,job.id);
-  assert.equal(terminal.status,'succeeded',terminal.error);
-  assert.deepEqual(requested[0].states.map(state=>state.id),['home']);assert.equal(requested[0].configurations.length,2);
-  let next=await loadRun(join(root,'.harness','runs',terminal.result.runId)),record=await readIncrementalCapturePlan(next,plan);
-  assert.equal(next.manifest.experiencePolicy,'task-design-review@2');assert.equal(terminal.result.awaiting,'experience-audit');
+  let next=await bindIncrementalPlan(context,plan,'current-incremental'),record=await readIncrementalCapturePlan(next,plan);
+  const selected=selectedCapturePlan(plan,record.selection);
+  assert.deepEqual(selected.states.map(state=>state.id),['home']);
+  assert.equal(selected.configurations.length,2);
+  assert.deepEqual(selectedCapturePlan(plan,null).states.map(state=>state.id),['home','about']);
+  await captureWithDesignSystem({directory:next.directory,repo,phase:'before',capture:()=>plannedFixtureCapture({directory:next.directory,phase:'before',plan:selected})});
+  next=await loadRun(next.directory);
+  assert.equal(workflowState(next.manifest).stage,'needs-experience-audit');
   assert.deepEqual(record.selection.excludedStateIds,['about']);assert.deepEqual(record.selection.reviewedStateIds,[]);
   const exported=await exportRun({directory:next.directory,outputRoot:join(root,'selected-export')});assert.ok(exported.files.includes('incremental-capture-plan.json'));
   assert.deepEqual(await readIncrementalCapturePlan({...next,directory:exported.directory}),record);
-  // The remaining assertions isolate legacy incremental repair. The public
-  // review above remains untouched at its required experience-audit gate.
+  // Keep the current run at its audit gate while exercising legacy incremental repair.
   const legacy=await createRun({spec:next.spec,url:next.manifest.url,outputRoot:join(root,'.harness','runs'),id:'legacy-incremental'});
   const incrementalCapturePlan=await writeIncrementalCapturePlan(legacy,plan,next.manifest.onboarding.incrementalReview.delta);
   await saveOnboarding(legacy.directory,{...next.manifest.onboarding,incrementalCapturePlan});
@@ -107,14 +110,11 @@ test('onboarding captures only declared affected states and later changes cannot
   await assert.rejects(executeWithAgent({directory:next.directory,repo,agent:'codex'}),/Installed config inputs changed/);
   await assert.rejects(readFile(join(next.directory,'worktree','.git')),error=>error.code==='ENOENT');assert.equal((await loadRun(next.directory)).manifest.execution,null);
   await writeFile(installedConfig,'{}');
-  const fullJob=await service.onboard({configPath,originRunId:parent.manifest.id,fullReview:true});let fullTerminal;
-  fullTerminal=await waitForJob(service,fullJob.id);
-  assert.equal(fullTerminal.status,'succeeded',fullTerminal.error);assert.deepEqual(requested[1].states.map(state=>state.id),['home','about']);
-  assert.equal((await loadRun(join(root,'.harness','runs',fullTerminal.result.runId))).manifest.onboarding.fullReviewRequested,true);
-  driftAtPreview=true;const driftJob=await service.onboard({configPath,originRunId:parent.manifest.id});let driftTerminal;
-  driftTerminal=await waitForJob(service,driftJob.id);
-  assert.equal(driftTerminal.status,'failed');assert.match(driftTerminal.error,/Installed config inputs changed after incremental planning/);
-  driftAtPreview=false;await writeFile(installedConfig,'{}');
+  const drift=await bindIncrementalPlan(context,plan,'drift-incremental');
+  await writeFile(installedConfig,'{"compilerOptions":{"strict":true}}');
+  await captureWithDesignSystem({directory:drift.directory,repo,phase:'before',capture:()=>plannedFixtureCapture({directory:drift.directory,phase:'before',plan:selected})});
+  await assert.rejects(readIncrementalCapturePlan(await loadRun(drift.directory),plan),/Installed config inputs changed after incremental planning/);
+  await writeFile(installedConfig,'{}');
   await writeFile(join(repo,'src','components','Button.js'),'export const Button = "Correction";');await assertIncrementalRecapture(next,repo,record);
   assert.deepEqual(next.manifest.plan.incrementalCapturePlan,next.manifest.onboarding.incrementalCapturePlan);
   await captureWithDesignSystem({directory:next.directory,repo,phase:'after',capture:()=>plannedFixtureCapture({directory:next.directory,phase:'after',plan:selectedCapturePlan(plan,record.selection)})});
@@ -207,17 +207,18 @@ test('large capture inventories retain a complete criterion source delta and kee
   assert.equal(await readRepositoryInputs(await loadRun(oversized.directory),'before'),null);
 });
 
-test('workbench onboarding records the current verified delta and binds it to the new capture',async t=>{
-  const {root,repo,git,parent}=await fixture(t),configPath=join(root,'project.json');
-  await writeFile(join(root,'experience.json'),JSON.stringify(sample));await writeFile(configPath,JSON.stringify({version:'0.1',repo,spec:'experience.json',url:'http://localhost:4321'}));
+test('the current verified delta is bound to the new capture before diagnosis',async t=>{
+  const context=await fixture(t),{repo,git}=context;
   await writeFile(join(repo,'src','components','Button.js'),'export const Button = "Next task";');await git('add','.');await git('commit','-qm','Next task change');
-  let captures=0;
-  const service=createWorkbench(root,{generate:async()=>{throw Error('Synthetic test: no external model process');},waitForPreview:async()=>({status:200}),captureBrowser:async({directory,phase})=>{captures++;await mkdir(join(directory,phase),{recursive:true});await writeFile(join(directory,phase,'desktop.png'),png);return {viewports:{desktop:{screenshot:`${phase}/desktop.png`,reached:true,dom:{h1:['Fixture'],actions:[],horizontalOverflow:false}}}};}});t.after(()=>service.close());
-  const job=await service.onboard({configPath,originRunId:parent.manifest.id});let terminal;
-  terminal=await waitForJob(service,job.id);
-  assert.equal(terminal.status,'succeeded',terminal.error);
-  const next=await loadRun(join(root,'.harness','runs',terminal.result.runId)),plan=next.manifest.onboarding.incrementalReview;
+  const {directory}=await bindIncrementalPlan(context,undefined,'incremental-no-plan');
+  await captureWithDesignSystem({directory,repo,phase:'before',capture:async()=>{
+    await mkdir(join(directory,'before'),{recursive:true});
+    await writeFile(join(directory,'before','desktop.png'),png);
+    return {viewports:{desktop:{screenshot:'before/desktop.png',reached:true,dom:{h1:['Fixture'],actions:[],horizontalOverflow:false}}}};
+  }});
+  const next=await loadRun(directory),plan=next.manifest.onboarding.incrementalReview;
   assert.equal(plan.mode,'incremental');assert.deepEqual(plan.changedFiles,['src/components/Button.js']);
-  assert.deepEqual(plan.delta.current,next.manifest.captures.before.incrementalSource.fingerprint);assert.equal(captures,1);
-  assert.ok(plan.skills.includes('content-design-reviewer'));assert.equal(next.manifest.diagnosis,null);assert.equal(terminal.result.awaiting,'experience-audit');
+  assert.deepEqual(plan.delta.current,next.manifest.captures.before.incrementalSource.fingerprint);
+  assert.ok(plan.skills.includes('content-design-reviewer'));assert.equal(next.manifest.diagnosis,null);
+  assert.equal(workflowState(next.manifest).stage,'needs-experience-audit');
 });

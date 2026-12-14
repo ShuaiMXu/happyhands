@@ -5,7 +5,7 @@ import {mkdir,readFile,writeFile,mkdtemp,rm} from 'node:fs/promises';
 import {join} from 'node:path';
 import {createHash} from 'node:crypto';
 import {createRun,loadRun,saveOnboarding,saveCapture,confirmFinding,savePlan,saveEvaluation,saveVisualReview,saveJudgment,saveExperienceCase} from '../packages/harness-core/store.js';
-import {diagnoseBaseline} from '../packages/workbench/baseline-diagnosis.js';
+import {diagnoseBaseline} from '../packages/harness-core/baseline-diagnosis.js';
 import {diagnoseRun} from '../packages/harness-core/diagnosis.js';
 import {readRemediation,methodStateEntries} from '../packages/harness-core/remediation.js';
 import {readVisualReviewBinding} from '../packages/harness-core/visual-review-binding.js';

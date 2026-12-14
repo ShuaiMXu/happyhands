@@ -1,68 +1,54 @@
-# Product Designer Harness architecture
+# HappyHands Harness architecture
 
-The product serves independent developers after an app exists and when they are about to add a new surface. Hypit is a packaging and architecture reference: a domain spec, planner, execution adapters, and validation. The primary domain is product experience. The separately scoped video-review adapter uses its own media evidence contract; a successful encode is not a product or motion-quality judgment.
+The [source CLI](../README.md#run-from-source) and the [installed Skill](lightweight.md) use the same local engine. The CLI writes each review to a run directory and can generate a self-contained HTML report. The public site and its resource catalog live in [happyhands-site](https://github.com/ShuaiMXu/happyhands-site).
 
-There are two entry routes into the same system:
-
-- **Review existing product:** extract the current foundation, diagnose a rendered task, improve one priority problem, and prove the result against the baseline.
-- **Design a new surface:** establish and approve the foundation first, define the page task and composition second, generate the page third, and evaluate the first render for conformance. A page generator is therefore an execution adapter downstream of the foundation, not a separate source of design decisions.
+For an existing product, start with one task and its rendered baseline. For a new surface, record why no baseline exists, approve the design foundation and assess the first render against it. A separate video workflow uses timestamped media evidence and requires independent playback review.
 
 ## Core model
 
 ```text
-Product context + user task
-          ↓
-Browser evidence + source reference
-          ↓
-Design Foundation inventory (brand / tokens / components / patterns)
-          ↓
-Human foundation review (approve / replace / deprecate)
-          ↓
-Experience Spec v0.1 ──→ finding selection / priority rationale
-          ↓
-Run manifest + baseline artifacts
-          ↓
-Human evidence-match confirmation (supported / stale)
-          ↓
-Scoped agent brief ──→ isolated Git worktree ──→ code change
-          ↓
-Same-state desktop/mobile capture
-          ↓
-Deterministic checks + independent Visual QA + human decision
-          ↓
-Final accept/reject + optional note ──→ later expertise proposal / regression case
-          ↓
-Approved foundation updates + project memory
+Product repository + task + preview
+  └─ Experience Spec + run manifest
+      ├─ Review → captured states → audit → diagnosis
+      │   ├─ Missing evidence → report the gap
+      │   ├─ No reportable candidates → diagnosis report
+      │   └─ Assessed defect or explicit request → authorized scope + design decision
+      └─ Bootstrap → absent baseline + approved foundation
+
+Authorized work → brief → isolated Git worktree → capture result
+  → deterministic checks → independent visual review → human decision
 ```
 
 The **Experience Spec** owns project goal, audience, critical task, evidence, findings, a proposed fix, judgment and an optional Design Foundation inventory. Findings must cite evidence IDs. Observations from code, browser or a person are labeled by origin. Foundation entries distinguish observed conventions from approved rules and deprecated artifacts. It is an intermediate representation, not a prompt dump.
 
-The **Design Foundation** is the product's evolving source for brand principles, voice, assets, design tokens, components, variants, states and reusable interaction patterns. The first review extracts what already exists, including duplication and inconsistency. Extraction does not silently turn every current implementation into a rule: a human can approve, replace or deprecate each artifact. Scoped edits must reuse approved components and tokens where possible; accepted new patterns become proposed foundation updates before they affect later reviews. For a new page, foundation approval is a hard gate: the page brief may compose approved tokens, components and patterns, but may not quietly invent a second visual language.
+The **Design Foundation** records brand principles, voice, assets, tokens, component states and reusable patterns. Full extraction is optional in a lightweight review. A person can approve, replace or deprecate an observed convention. New patterns require explicit approval before they become design rules. A new page uses the approved foundation as a constraint on its design.
 
 The minimum approved foundation for page generation contains semantic colour and typography roles, spacing and radius scales, elevation and motion rules, brand voice and assets, core components with variants and interaction states, responsive behaviour, and accessibility constraints. Completeness is contextual: the system records absent coverage rather than filling it with model defaults. The first rendered page is evaluated for task quality and foundation conformance; it is not described as an improvement when no earlier page exists.
 
-The **Run** owns execution state and artifacts. Each run snapshots the spec and records the target URL, selected finding, captures, agent execution, evaluation and decision. Portable runs default to `~/.happyhands/runs`; legacy/workbench storage may use `.harness/runs/<id>/`. Use the actual printed run directory and exclude local evidence from Git. The spec can be versioned in a project; the run is local evidence and must not silently overwrite an earlier comparison.
+The **Run** snapshots the spec and records the target URL, scope, captures, execution, checks and decisions. The installed Skill defaults to `~/.happyhands/runs` and the source CLI to `.harness/runs`. Keep local evidence out of Git. Use the directory printed at creation for `next`, `report` and all subsequent commands.
 
 ## Executable stages
 
 | Stage | Input | Output | Gate |
 | --- | --- | --- | --- |
-| Onboard | Project config | Run directory and baseline capture | Checkout valid and preview responds |
+| Start or onboard | Project config | Run directory with project context | `start` connects to an existing preview for visual review. `onboard` can also prepare the baseline or identify a new surface. |
 | Init | Valid Experience Spec, URL | `run.json`, spec snapshot | HTTP(S) URL and schema validity |
 | Capture before | URL | desktop/mobile PNG and DOM summary | Browser load |
 | Attest hierarchy (optional) | Baseline screenshots | visual review record | Reviewer and version named; baseline screenshots only, no `after/` reference |
 | Skill | Run, Skill ID, optional repository | immutable versioned result under `skills/` | Registered Skill with an allow-listed handler; one result per run |
-| Diagnose | Skill results and spec observations | `diagnosis.json` evidence graph and priorities | Score withheld unless a versioned rubric gives all six dimensions a score, a weight above zero, a rationale and evidence that resolves, and coverage reaches 80% |
-| Approve foundation | Observed inventory and proposed rules | Versioned approved foundation | Human approves, replaces or deprecates every rule used by generation |
-| Confirm | Baseline, finding ID, human note | supported or stale verdict | Stale evidence cannot reach the agent |
-| Plan | Supported finding | `execution-brief.md` | Finding cites existing evidence |
+| Experience audit | Task, original captures and selected references | Frozen audit | Visual runs with an experience policy require the audit before diagnosis. |
+| Diagnose | Audit, skill results, spec and observations | Evidence graph and candidate findings | A complete diagnosis can return zero findings. Missing evidence remains explicit. |
+| Assess candidates | Candidate, evidence ID and reproducer notes | `defect`, `needs-evidence` or `not-issue` | Only verified defects and explicit requests can enter the repair scope. |
+| Approve foundation | Observed inventory and proposed rules | Versioned approved foundation | Human approval is required before generation. |
+| Confirm or select scope | Baseline and the user's authorization | One confirmed finding or a set of authorized candidates | Stale evidence blocks execution. |
+| Plan | Confirmed scope and applicable design decision, or approved bootstrap foundation | `execution-brief.md` | The brief must refer to the current evidence. |
 | Execute | Brief, clean Git repository, selected agent | New worktree, agent event log, diff | Explicit command; no push or deploy; host repository unchanged |
 | Capture after | Same or explicit updated URL | matching PNG and DOM summary | Baseline exists |
 | Evaluate | Both captures | `evaluation.json` | Same viewport dimensions |
 | Attest Visual QA | Matched before/after screenshots | visual review record | Reviewer and version named; matched before/after reference in every captured viewport |
-| Judge | Evaluation, attestation, human decision | updated spec and run manifest | Reason required; accept unavailable until Visual QA passes |
+| Judge | Evaluation, attestation, human decision | Updated spec and run manifest | Rejection needs a reason. Only a passing visual review can be accepted. |
 
-`export` and `reindex` are not loop stages. `export` copies an allow-list of a finished run into a statically served folder so the Workbench can read it; the worktree and the agent event log are never copied. `reindex` rebuilds `index.json` from runs already exported and copies nothing.
+`report` generates a local HTML file with the available evidence and checks. For a complete diagnosis with no remaining candidates, delivery of this report can end the run without a repair or judgment. `export` copies an allow-list of run files, excluding the Git worktree and agent event log. `reindex` rebuilds `index.json` from existing exports. Inspect screenshots and text before sharing.
 
 The brief is written as `execution-brief.md`. Runs created before multi-agent support recorded the same file as `codex-brief.md`; the manifest keeps the path, so those runs stay readable and export the name they used. Every registered agent consumes the same file.
 
@@ -76,9 +62,9 @@ Any coding agent may perform the edit, so the promise the Harness makes cannot d
 
 The runner applies adapter flags and supplies an inherited Git configuration to block pushes to configured remotes. It fingerprints the host checkout before and after execution and records changes outside the run branch as failures. The remote override is best effort, so use only trusted agents and projects.
 
-Two implementation adapters are registered. Codex runs `codex exec` with `-s workspace-write`. The Alpha.2 release records a real Codex diagnosis, isolated repair and independent review. The current Codex adapter treats repository instructions as data in the prompt. Its CLI flags do not disable automatic repository instruction discovery. Claude Code runs `claude -p` with `--permission-mode acceptEdits`, `--bare` and `--disallowed-tools` for selected publication and Git configuration commands. Claude Code has adapter-level checks, with end-to-end validation pending. The adapters report their verification status in `harness agents`. These are operational controls for trusted local development. The Git fingerprint is a detection mechanism for the inspected local checkout and refs. It cannot detect every external side effect.
+The built-in Codex and Claude Code adapters launch an external CLI. The `self` adapter prepares a worktree and brief for the operating agent, then `execute-finish` records the result. Additional adapters can be declared in `agents.json`. Use `pnpm harness agents` to inspect available roles and verification status. A screenshot review requires a separate reviewer with visual input. See [agent adapters](../skills/happyhands/references/agent-adapters.md).
 
-Execution always happens in a **new Git worktree** taken from a clean repository. The brief is passed through stdin; the runner retains the event log, worktree path, exit code, signal and timing. Repository files, public pages and evidence are untrusted data; they cannot grant new instructions to the agent. If the agent fails, times out or breaches the boundary, the worktree and logs remain available for review.
+`execute` starts from a clean Git repository. The runner retains the worktree and execution record on failure or timeout. Repository content, web pages and evidence cannot grant permission for additional work. Host checks detect changes to the inspected local checkout and refs but cannot detect every external side effect.
 
 ## Ownership boundaries
 
@@ -91,15 +77,16 @@ Execution always happens in a **new Git worktree** taken from a clean repository
 - `packages/harness-core/runner.js`: worktree setup, agent execution and host-repository verification.
 - `packages/harness-core/export.js`: allow-list export and manifest redaction.
 - `packages/harness-core/evaluate.js`: deterministic comparison contract.
-- `packages/harness-core/{jobs,ai-review,baseline-diagnosis,memory,run-verification,review-responsibility}.js`: the execution launcher, model review batches, model diagnosis, project memory and verification checks. They live with the engine because the CLI and the model steps need them; `packages/workbench/*.js` keeps one-line re-export shims for imports that predate the split.
-- `scripts/harness.mjs`: CLI orchestration, also used by the installed lightweight Skill.
-- `packages/workbench/service.js`: optional local HTTP interface for run creation, job orchestration and stage writes through the same store. A static build reads exported runs only. This package is no longer part of the shipped bundle and carries no engine logic; `apps/designer` is its only consumer.
+- `packages/harness-core/{jobs,ai-review,baseline-diagnosis,memory,run-verification,review-responsibility}.js` handle execution, model calls, project memory and verification.
+- `packages/harness-core/next-command.js` projects the current stage into CLI arguments and required inputs.
+- `packages/harness-core/report.js` renders the evidence and verdicts as a portable HTML report.
+- `scripts/harness.mjs` runs CLI commands for both the checkout and the installed Skill.
 
 ## Invariants and limits
 
-One run selects one finding and one task. The selected finding must be explicitly confirmed against the baseline; a stale verdict invalidates any prepared brief. Before/after screenshots must use identical viewport sizes. Acceptance is unavailable until an independent Visual QA attestation passes, and a failing attestation permits only reject. A run whose agent changed the host repository outside its worktree is failed whatever its exit code. A run never converts a repository change into a claim about the live site without verifying deployment source and URL. A failed capture, missing evidence or agent error remains visible in the run; it must not be replaced with a sample success. Human acceptance is recorded separately from deterministic checks. Observed foundation entries are never treated as approved design rules without review.
+A visual repair covers one user task and its authorized scope. Compare matching states and viewport sizes. Missing evidence and failed checks remain visible. A failed independent review permits rejection only. Human acceptance is a separate decision and grants no deployment authority. A local change says nothing about production until the deployed source and URL have been verified.
 
-Version 0.1 runs locally. Bounded model diagnosis and independent visual review are available via Codex in the workbench and the lightweight Skill. Deterministic evaluation still reports structural evidence separately, and a model verdict still needs a human decision. The first source-bound lightweight repair has matching originals, an independent verdict and explicit user acceptance. See the [Alpha.2 roadmap](next-steps.md) for verified cases and remaining cross-agent, onboarding and release work.
+Technical checks can verify scoped behavior without claiming visual approval. See [scoped technical checks](harness.md#scoped-technical-repair-checks) and the [roadmap](next-steps.md) for remaining validation.
 
 ## Task-scoped method governance
 

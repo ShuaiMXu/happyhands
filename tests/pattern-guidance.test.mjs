@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import {readFile,writeFile,mkdir,rename,symlink,rm,link} from 'node:fs/promises';
 import {join} from 'node:path';
 import {fixture,png} from './helpers/pattern-fixture.mjs';
-import {runPatternReview} from '../packages/workbench/pattern-review.js';
+import {runPatternReview} from '../packages/review-tools/pattern-review.js';
 import {readPatternReview} from '../packages/harness-core/pattern-review-record.js';
 import {loadRun,withdrawJudgment} from '../packages/harness-core/store.js';
 import {exportRun,reindex} from '../packages/harness-core/export.js';

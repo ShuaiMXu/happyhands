@@ -13,6 +13,19 @@ import {installSkill} from '../skills/happyhands/lib/install.mjs';
 import {verifyBundle} from '../skills/happyhands/lib/integrity.mjs';
 const exec=promisify(execFile),repo=fileURLToPath(new URL('../',import.meta.url));
 async function fixture(t){const root=await realpath(await mkdtemp(join(testTmpRoot(),'hh-lite-test-')));t.after(()=>rm(root,{recursive:true,force:true}));const output=join(root,'bundle');await buildLite(output);return {root,output};}
+test('source CLI and installation guides use the release version',async()=>{
+ const {version}=JSON.parse(await readFile(join(repo,'package.json')));
+ const {stdout}=await exec(process.execPath,[join(repo,'scripts/harness.mjs'),'--help']);
+ assert.ok(stdout.startsWith(`HappyHands Harness v${version} `));
+ assert.match(stdout,/^pnpm harness model-diagnose .*--retry-reason TEXT/m);
+ assert.match(stdout,/^pnpm harness execute .*--agent self/m);
+ assert.match(stdout,/^pnpm harness execute-finish --run DIRECTORY$/m);
+ for(const guide of ['README.md','README.zh-CN.md','docs/lightweight.md']){
+  const text=await readFile(join(repo,guide),'utf8');
+  assert.ok(text.includes(`/releases/download/v${version}/happyhands-lite-${version}.tgz happyhands install`),guide);
+  assert.ok(text.includes(`/releases/tag/v${version})`),guide);
+ }
+});
 test('portable bundle works from a different project and contains complete methods without UI dependencies',async t=>{
  const f=await fixture(t),manifest=await verifyBundle(f.output),pkg=JSON.parse(await readFile(join(f.output,'package.json')));
  assert.doesNotMatch(await readFile(join(f.output,'bin/happyhands.mjs'),'utf8'),/\r/,'hash the LF executable bytes npm will actually ship, including CRLF source checkouts');
@@ -25,7 +38,13 @@ test('portable bundle works from a different project and contains complete metho
  assert.ok(harnessGuide.includes(`/blob/${manifest.sourceRevision}/docs/architecture.md`),'references excluded from the bundle must resolve to its source revision');
  assert.ok(harnessGuide.includes('](lightweight.md)'),'included guides remain usable offline');
  assert.ok(!manifest.files.some(row=>row.path.startsWith('apps/')||row.path.startsWith('public/')||row.path.includes('node_modules/')));
- assert.ok(!pkg.dependencies.react&&!pkg.dependencies.tldraw&&!pkg.dependencies.vite);
+ const source=JSON.parse(await readFile(join(repo,'package.json')));
+ assert.equal(pkg.version,source.version);
+ assert.deepEqual(source.dependencies,pkg.dependencies,'checkout and portable CLI must use the same runtime dependencies');
+ assert.ok(!manifest.files.some(row=>row.path.startsWith('packages/review-tools/')));
+ for(const name of Object.keys({...source.dependencies,...source.devDependencies})){
+  assert.doesNotMatch(name,/^(?:react(?:-dom)?|vite|tldraw)$|^@(?:tldraw|radix-ui|tiptap)\//);
+ }
  const packed=JSON.parse((await exec(process.platform==='win32'?'npm.cmd':'npm',['pack',f.output,'--pack-destination',f.root,'--json'],{shell:process.platform==='win32'})).stdout)[0];
  const paths=new Set(packed.files.map(file=>file.path));assert.ok(manifest.files.every(file=>paths.has(file.path)),'npm must preserve every file the runtime declares');
  assert.ok(paths.has('skills/review-video/scripts/video-review.mjs'),'the actual npm archive must retain the video helper');
@@ -39,6 +58,8 @@ test('portable bundle works from a different project and contains complete metho
  for(const flag of ['--help','-h']){
   const help=await exec(process.execPath,[join(packedRoot,'bin/happyhands.mjs'),flag],{cwd:unrelated});
   assert.match(help.stdout,/HappyHands lightweight Skill/);
+  assert.ok(help.stdout.includes(`HappyHands Harness v${pkg.version} `));
+  assert.match(help.stdout,/^doctor .*--agent .*self/m);
   assert.match(help.stdout,/pnpm harness capture/);
  }
  const video=JSON.parse((await exec(process.execPath,[join(packedRoot,'bin/happyhands.mjs'),'video','help'],{cwd:unrelated})).stdout);

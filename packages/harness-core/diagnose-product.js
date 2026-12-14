@@ -20,8 +20,7 @@ function assertDiagnosisOpen(run) {
   }
 }
 
-// Both interfaces share the stage and ledger rules. The installed Skill uses
-// recorded results, while a connected workbench can request project analysis.
+// Recorded results and fresh project analysis share the same ledger rules.
 export async function diagnoseProduct(directory, {
   strategy = 'recorded',
   repo,
@@ -96,6 +95,7 @@ export async function diagnoseProduct(directory, {
     await onProgress?.({stage: 'model-diagnosis'});
     diagnosis = await diagnoseBaseline(directory, diagnosis, {
       cwd, generate, signal, language, costPolicy, maxModelCalls, trackCosts, modelIdentity, retryReason,
+      previousCompleteHash: previousComplete ? run.manifest.diagnosis.hash : null,
       onProgress: progress => onProgress?.({stage: 'model-diagnosis', ...progress})
     });
   } catch (error) {

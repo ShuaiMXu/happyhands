@@ -8,7 +8,6 @@ import {observedFoundationFrom,extractFoundationInventory} from '../packages/ski
 import {runHandler} from '../packages/skill-core/handlers.js';
 import {createRun,saveCapture,saveFoundationApproval,loadRun} from '../packages/harness-core/store.js';
 import {assertFoundationApproval,foundationRuleFields,restoreFoundationRule} from '../packages/experience-core/foundation.js';
-import {foundationDecisionSummary,createFoundationDraft} from '../apps/designer/foundation-review.js';
 import sample from '../examples/happyclaw-site/experience.json' with {type:'json'};
 
 const files=[{path:'components/Button.astro',content:`---\ninterface Props {variant: 'primary' | 'quiet'; size?: "small" | "large"}\n---\n<button class="control"><slot /></button><style>@media (max-width:600px){button{width:100%}}</style>`},
@@ -48,7 +47,7 @@ test('item decisions need reasons and cannot strip or alter captured provenance 
  const entries=[...foundation.tokens,...foundation.components,...foundation.brand.assets];
  for(const item of entries)item.status='approved';
  const input={schemaVersion:'0.1',foundationVersion:'1.0.0',reviewer:{type:'human',name:'Fixture'},reason:'Test only',foundation};
- assert.throws(()=>assertFoundationApproval(input),/decision and reason/);assert.equal(foundationDecisionSummary(foundation).pending,entries.length);
+ assert.throws(()=>assertFoundationApproval(input),/decision and reason/);
  for(const item of entries)item.decision={action:'approved',reason:'Verified fixture evidence'};
  for(const stripEvidence of [false,true]){
   const duplicate=structuredClone(input),copy=structuredClone(duplicate.foundation.tokens[0]);copy.value='bypass';if(stripEvidence)delete copy.evidence;duplicate.foundation.tokens.push(copy);
@@ -114,8 +113,8 @@ test('a new version starts decisions from current rules while historical replace
  const root=await mkdtemp(join(tmpdir(),'foundation-version-'));t.after(()=>rm(root,{recursive:true,force:true}));
  const spec=structuredClone(sample),original={name:'surface',category:'color',value:'#fff',source:'theme.css'};
  spec.designFoundation={status:'approved',brand:{principles:[],voice:[],assets:[]},patterns:[],components:[],tokens:[{...original,value:'#000',status:'approved',evidence:{schemaVersion:'0.1',status:'observed',details:original},decision:{action:'replace',reason:'Previous version',previous:original}}]};
- const historical=JSON.stringify(spec.designFoundation);assert.equal(createFoundationDraft(spec.designFoundation).tokens[0].decision.previous.value,'#fff');
- const draft=createFoundationDraft(spec.designFoundation,{preserveDecisions:false}),item=draft.tokens[0];assert.equal(item.value,'#000');assert.equal(item.status,'observed');assert.equal(item.decision,undefined);
+ const historical=JSON.stringify(spec.designFoundation);
+ const draft=structuredClone(spec.designFoundation),item=draft.tokens[0];
  item.decision={action:'replace',reason:'New draft',previous:foundationRuleFields(item)};item.value='#f00';restoreFoundationRule(item,item.decision.previous);item.status='approved';item.decision.action='approved';
  assert.equal(item.value,'#000');assert.equal(JSON.stringify(spec.designFoundation),historical);
  const run=await createRun({spec,url:'http://localhost:4321',outputRoot:root,id:'next-version'});await saveCapture(run.directory,'before',{viewports:{desktop:{screenshot:'before/desktop.png',dom:{}}}});
@@ -132,7 +131,6 @@ test('scoped approval retains deferred evidence without approving or deprecating
  const input={schemaVersion:'0.1',foundationVersion:'1.0.0',reviewer:{type:'human',name:'Fixture'},reason:'Only the confirmed rule is binding',foundation:structuredClone(spec.designFoundation)};
  input.foundation.tokens[0].status='approved';input.foundation.tokens[0].decision={action:'approved',reason:'Explicitly confirmed'};
  input.foundation.tokens[1].decision={action:'deferred',reason:'Uncertain and outside current scope'};
- assert.deepEqual(foundationDecisionSummary(input.foundation),{total:2,approved:1,deprecated:0,deferred:1,pending:0});
  const bad=structuredClone(input);bad.foundation.tokens[1].status='approved';assert.throws(()=>assertFoundationApproval(bad),/remain observed/);
  const edited=structuredClone(input);edited.foundation.tokens[1].value='#000';await assert.rejects(saveFoundationApproval(run.directory,edited),/replacement decision/);
  await saveFoundationApproval(run.directory,input);const saved=await loadRun(run.directory);

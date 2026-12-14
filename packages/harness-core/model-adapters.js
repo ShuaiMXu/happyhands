@@ -4,12 +4,12 @@
 // the operator selected. The Codex invocation keeps its native argument shape.
 //
 // Select the model CLI with `--agent ID` on model-diagnose/model-review, or with
-// HAPPYHANDS_MODEL_AGENT for the workbench. Further CLIs are declared in a JSON
+// HAPPYHANDS_MODEL_AGENT as the default. Further CLIs are declared in a JSON
 // file (see loadCustomAgents in agents.js) without code changes.
 
 import {readFile, writeFile} from 'node:fs/promises';
 import {customAgent, claudeCanRunBare} from './agents.js';
-import {runApiModel, apiVisionCapability, assertVisualInput, builtInApiConfig, declaredApiConfig, declaredModelIds, defaultModelAgent} from './api-models.js';
+import {runApiModel, anthropicUsage, apiVisionCapability, assertVisualInput, builtInApiConfig, declaredApiConfig, declaredModelIds, defaultModelAgent} from './api-models.js';
 import {inspectCodexVision} from './codex-vision.js';
 
 export const DEFAULT_MODEL_AGENT = 'codex';
@@ -100,10 +100,7 @@ const claudeCode = {
     }
     if (!result) throw Error('Claude Code produced no result event.');
     if (result.is_error || result.subtype !== 'success') throw Error(`Claude Code ended with ${result.subtype || 'an error'}.`);
-    const usage = result.usage || {};
-    const cached = (usage.cache_read_input_tokens || 0);
-    const input = (usage.input_tokens || 0) + cached + (usage.cache_creation_input_tokens || 0);
-    return {text: result.result, usage: {input_tokens: input, cached_input_tokens: cached, output_tokens: usage.output_tokens || 0}};
+    return {text: result.result, usage: anthropicUsage(result.usage)};
   }
 };
 
@@ -129,7 +126,7 @@ function customModelAdapter(agent) {
     },
     imagesInPrompt: !spec.imageFlag,
     finish(stdoutLines) {
-      return {text: stdoutLines.join('\n'), usage: null};
+      return {text: stdoutLines.join('\n')};
     }
   };
 }
@@ -181,22 +178,24 @@ export function adaptModelLauncher(generate, id = defaultModelAgent(), options =
   const prepare = async (command, args) => {
     const adapter = await adapterFor(id, options);
     const request = parseCanonical(args);
+    // Expose the model actually selected for this prepared invocation. A CLI
+    // default can change between attempts even when no --model was supplied.
+    const prepared = invoke => Object.assign(invoke, {model: request.model});
     if (request.images.length) {
       const capability=await visualCapability(adapter,request.model,request.cwd,inspect);
       assertVisualInput(capability);
       if (!request.model && adapter.passthrough) {
         const end=args.indexOf('--')<0?args.indexOf('-'):args.indexOf('--');
         const index=end<0?args.length:end;
-        const pinned=[...args.slice(0,index),'-m',capability.model,...args.slice(index)];
-        return launchOptions=>generate(command,pinned,launchOptions);
+        args=[...args.slice(0,index),'-m',capability.model,...args.slice(index)];
       }
       request.model ||= capability.model;
     }
-    if (adapter.passthrough) return launchOptions => generate(command,args,launchOptions);
-    if (adapter.api) return launchOptions => runApiRequest(adapter, request, launchOptions);
+    if (adapter.passthrough) return prepared(launchOptions => generate(command,args,launchOptions));
+    if (adapter.api) return prepared(launchOptions => runApiRequest(adapter, request, launchOptions));
     if (request.enable.length) throw Error(`${adapter.label} cannot run Codex feature "${request.enable.join(', ')}"; use --agent codex for this step.`);
     request.model ||= adapter.defaultModel || null;
-    return launchOptions => runCliRequest(adapter,request,launchOptions,generate);
+    return prepared(launchOptions => runCliRequest(adapter,request,launchOptions,generate));
   };
   const launch = async (command,args,options={}) => (await prepare(command,args))(options);
   launch.prepare = prepare;
@@ -218,7 +217,7 @@ async function runCliRequest(adapter, request, launchOptions, generate) {
   if (tail) lines.push(tail);
   const {text, usage} = adapter.finish(lines);
   // Translate usage to the event shape consumed by the review cost ledger.
-  if (usage) launchOptions.onOutput?.(JSON.stringify({type: 'turn.completed', usage}) + '\n');
+  if (usage !== undefined) launchOptions.onOutput?.(JSON.stringify({type: 'turn.completed', usage}) + '\n');
   else launchOptions.onOutput?.(lines.join('\n') + '\n');
   if (request.resultFile) await writeFile(request.resultFile, JSON.stringify(extractJsonObject(text), null, 2));
   return text;

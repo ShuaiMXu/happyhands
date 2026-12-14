@@ -8,7 +8,6 @@ import {runLocal} from './jobs.js';
 import {adaptModelLauncher,defaultModelAgent} from './model-adapters.js';
 import {withIsolatedModelSession} from './isolated-session.js';
 
-// Reuse the workbench's actual read-only model protocols, without its HTTP/UI service.
 export async function headlessModel({directory,phase,model,language='zh',generate=runLocal,agent=defaultModelAgent(),inspectCodex,maxModelCalls,resumeReview=false,costPolicy,retryReason,preflightOnly=false,probeVision=false,prescreenUnchanged=false}){
  if(!['diagnosis','review'].includes(phase)||!['zh','en'].includes(language)||model!==undefined&&!/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,99}$/.test(model))throw Error('Invalid headless model options.');
  if(maxModelCalls!==undefined&&(!Number.isSafeInteger(maxModelCalls)||maxModelCalls<0))throw Error('Invalid model call budget.');
@@ -19,8 +18,9 @@ export async function headlessModel({directory,phase,model,language='zh',generat
  const invoke=(command,args,options)=>launch(command,modelArgs(args),{...options,timeoutMs:20*60*1000});
  invoke.prepare=async(command,args)=>{
   const call=await launch.prepare(command,modelArgs(args));
-  return options=>call({...options,timeoutMs:20*60*1000});
+  return Object.assign(options=>call({...options,timeoutMs:20*60*1000}),{model:call.model});
  };
+ if(generate===runLocal)invoke.runtimeIdentity=resolved=>reviewRuntimeIdentity(resolved,directory,agent);
  invoke.visualCapability=(_model,cwd)=>launch.visualCapability(model,cwd);
  const modelIdentity={adapter:agent==='codex'?'codex-exec':agent,model:model||'CLI-default-unresolved'};
  const resumeIdentity=resumeReview?await reviewRuntimeIdentity(model,directory,agent):null;

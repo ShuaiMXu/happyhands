@@ -59,6 +59,26 @@ test('doctor resolves declared target tools and reports clean state without exec
   assert.equal(dirty.status, 'fail');
 });
 
+test('self skips only the executor binary and does not certify independent screenshot review', async () => {
+  const commands = [];
+  const dependencies = {
+    browserPaths: async () => [{channel: 'chrome', path: process.execPath}],
+    execute: async command => {
+      commands.push(command);
+      if (command !== 'git') throw Error('Missing tool');
+      return {stdout: 'git fixture'};
+    }
+  };
+  const report = await preflight({agent: 'self'}, dependencies);
+  assert.deepEqual(commands, ['git']);
+  assert.equal(report.tools.executor.status, 'not-required');
+  assert.equal(report.status, 'unverified');
+  assert.equal(report.checks.model.status, 'unverified');
+  assert.match(report.checks.model.reason, /independent/);
+  assert.equal((await preflight({agent: 'codex'}, dependencies)).status, 'fail');
+  assert.equal((await preflight({agent: 'self'}, {...dependencies, execute: async () => { throw Error('Missing Git'); }})).status, 'fail');
+});
+
 test('doctor rejects parent dependency fallback and missing framework executables', async t => {
   const f = await fixture(t);
   await framework(f.root);

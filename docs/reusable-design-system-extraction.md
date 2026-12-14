@@ -4,10 +4,10 @@ HappyClaw 的整改验证了一次人工提取：设计规范、CSS token、组�
 
 ## 一条流程
 
-1. 工作台接入、设计方向/画布准备修改、CLI `onboard`：采集前后各扫描一次同一源码目录，检查扫描内容与 Git 版本/脏状态未变化，再保存原图及 `before/design-system.json`。
+1. CLI `onboard`：采集前后各扫描一次同一源码目录，检查扫描内容与 Git 版本/脏状态未变化，再保存原图及 `before/design-system.json`。
 2. 已有 Foundation 流程继续运行，逐项批准的规则不被提取结果覆盖。提取只是观察，静态诊断也不代替视觉 review。
 3. 确认问题后，共用计划入口把提取版本、规范来源、组件 API、使用方写入 `component-reuse-plan.json` 和执行说明。执行者需在本轮范围内判断复用、提取或保留局部实现，说明共享数据、适用状态、检查的使用位置和例外。重复职责或多个真实使用方才是拆分依据，不要求每段 UI 都成为组件。
-4. 工作台整改重采集、CLI `capture --phase after --repo WORKTREE`：从修改工作树采集，生成独立的 `after/design-system.json`，不覆盖基线和批准记录。CLI 有已记录的执行工作树时会自动使用；仅有 URL 而无源码的旧用法仍可采集，但不声称完成源码提取。
+4. CLI `capture --phase after --repo WORKTREE`：从修改工作树采集，生成独立的 `after/design-system.json`，不覆盖基线和批准记录。CLI 有已记录的执行工作树时会自动使用；仅有 URL 而无源码的旧用法仍可采集，但不声称完成源码提取。
 5. 独立视觉 review 读取两份提取及 token、组件、规范文件差异，与原图、交互记录和已批准 Foundation 一起检查。review 前后校验提取哈希与采集绑定；审阅时修改证据会被拒绝。差异是待核对事实，不是“设计系统已经对齐”的自动结论。
 6. 审阅导出保留两份已校验产物，原有报告的 Foundation 证据区提供读取链接。旧记录缺少提取时明确保留空值，不改写历史或伪造验收。
 

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {reviewResponsibility,responsibilityInstructions,readResponsibilityVerdict} from '../packages/workbench/review-responsibility.js';
+import {reviewResponsibility,responsibilityInstructions,readResponsibilityVerdict} from '../packages/harness-core/review-responsibility.js';
 
 test('regional and complete sessions require distinct explicit decisions without upgrading any result',()=>{
  const local=reviewResponsibility('regional-batch',['before/local.png','after/local.png']);

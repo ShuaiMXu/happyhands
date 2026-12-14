@@ -28,7 +28,6 @@ import { exportShareBundle } from '../packages/harness-core/share.js';
 import { confirmFinding, createRun, loadRun, saveCapture, saveDiagnosis, saveEvaluation, saveJudgment, saveOnboarding, savePlan, saveVisualReview, withRunLock, writeJson } from '../packages/harness-core/store.js';
 import { assertVisualReview } from '../packages/harness-core/visual-review.js';
 import { deriveSourceEntriesForRoute, populateCapturePlanSourceEntries } from '../packages/skill-core/route-entries.js';
-import { createWorkbench } from '../packages/workbench/service.js';
 import { collectVideo, computePlatformSafeZones, reviewVideo } from '../skills/review-video/scripts/video-review.mjs';
 
 const exec = promisify(execFile);
@@ -509,12 +508,10 @@ test('Phase 4.1, 4.2 & 4.3: isolated model session cwd, frozen local designSourc
   assert.equal(listed.length, 1);
   assert.equal(listed[0].id, candidate.id);
 
-  // Workbench budget API check
-  const wb = createWorkbench(root);
-  t.after(() => wb.close());
-  const wbBudget = await wb.reviewBudget({ runId: 'portable1', policy: { maxCalls: 4, maxInputTokens: 25000 }, reason: 'Workbench UI budget test' });
-  assert.equal(wbBudget.policy.maxCalls, 4);
-  assert.equal((await wb.reviewCosts('portable1')).policy.maxInputTokens, 25000);
+  await configureReviewCosts(run.directory, { maxCalls: 4, maxInputTokens: 25000 }, 'Persist the review budget');
+  const {policy} = await reviewCostReport(run.directory);
+  assert.equal(policy.maxCalls, 4);
+  assert.equal(policy.maxInputTokens, 25000);
 
   // 4.3 Share bundle export (redaction + numbered baseline callouts + untouched originals)
   const share = await exportShareBundle({

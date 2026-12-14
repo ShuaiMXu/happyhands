@@ -6,14 +6,11 @@ import {join} from 'node:path';
 import sample from '../examples/happyclaw-site/experience.json' with {type:'json'};
 import {createRun,loadRun,saveOnboarding,saveCapture,confirmFinding,savePlan,saveEvaluation,saveVisualReview,saveJudgment,withdrawJudgment} from '../packages/harness-core/store.js';
 import {workflowState} from '../packages/harness-core/workflow.js';
-import {projectMemory} from '../packages/workbench/memory.js';
+import {projectMemory} from '../packages/harness-core/memory.js';
 import {stageProjectMemory,verifyProjectMemory} from '../packages/harness-core/project-memory.js';
-import {createWorkbench} from '../packages/workbench/service.js';
 import {exportRun} from '../packages/harness-core/export.js';
 import {executeSkill} from '../packages/skill-core/runner.js';
 import {incrementalReviewPlan} from '../packages/harness-core/incremental.js';
-import {createServer} from 'node:http';
-import {workbenchServicePlugin} from '../packages/workbench/service.js';
 const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aZ1sAAAAASUVORK5CYII=','base64');
 async function fixture(t){
   const root=await mkdtemp(join(tmpdir(),'judgment-withdrawal-'));t.after(()=>rm(root,{recursive:true,force:true}));
@@ -79,30 +76,15 @@ test('legacy runs without a judgment field remain readable but cannot be withdra
   assert.equal((await loadRun(run.directory)).manifest.id,'legacy-run');
   await assert.rejects(withdrawJudgment(run.directory,'No decision'),/recorded human judgment is required/);
 });
-test('local service can withdraw old judgments without a live repository binding and exports withdrawn status',async t=>{
-  const {root,run}=await fixture(t),service=createWorkbench(root);t.after(()=>service.close());
-  const result=await service.withdrawDecision({runId:run.manifest.id,reason:'Reassess after new requirements'});
-  assert.equal(result.exportError,null);
+test('withdrawal exports both the original judgment and the withdrawal',async t=>{
+  const {root,run}=await fixture(t);
+  await withdrawJudgment(run.directory,'Reassess after new requirements');
+  await exportRun({directory:run.directory,outputRoot:join(root,'public','runs')});
   const exported=JSON.parse(await readFile(join(root,'public','runs',run.manifest.id,'run.json')));
   assert.equal(exported.judgment.decision,'accept');assert.ok(exported.judgmentWithdrawal);
   const index=JSON.parse(await readFile(join(root,'public','runs','index.json')));
   assert.equal(index.runs[0].judgment,'withdrawn');assert.equal(index.runs[0].originalJudgment,'accept');
-  assert.equal((await service.state(run.manifest.id)).workflow.stage,'judgment-withdrawn');
+  assert.equal(workflowState((await loadRun(run.directory)).manifest).stage,'judgment-withdrawn');
   const copy=await exportRun({directory:run.directory,outputRoot:join(root,'another-export')});
   assert.ok(copy.files.includes('judgment-withdrawal.json'));
-});
-
-test('withdrawal endpoint enforces origin, reason and local run identity',async t=>{
-  const {root,run}=await fixture(t);let middleware;
-  const server=createServer((req,res)=>middleware(req,res,()=>{res.statusCode=404;res.end();}));
-  workbenchServicePlugin(root).configureServer({middlewares:{use(fn){middleware=fn;}},httpServer:server});
-  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));t.after(()=>new Promise(resolve=>server.close(resolve)));
-  const url=`http://127.0.0.1:${server.address().port}/api/workbench/withdraw-judgment`;
-  const post=(input,extra={})=>fetch(url,{method:'POST',headers:{'Content-Type':'application/json',...extra},body:JSON.stringify(input)});
-  assert.equal((await post({runId:run.manifest.id,reason:'Blocked origin'},{Origin:'https://example.invalid'})).status,403);
-  assert.equal((await post({runId:run.manifest.id,reason:''})).status,400);
-  assert.equal((await post({runId:'../outside',reason:'Wrong source'})).status,400);
-  assert.equal((await loadRun(run.directory)).manifest.judgmentWithdrawal,undefined);
-  const response=await post({runId:run.manifest.id,reason:'Explicit fixture withdrawal'});assert.equal(response.status,200);
-  assert.equal((await response.json()).withdrawal.reason,'Explicit fixture withdrawal');
 });

@@ -10,13 +10,13 @@ import {fileURLToPath} from 'node:url';
 import {configureReviewCosts,reviewCostReport} from '../packages/harness-core/review-costs.js';
 import sample from '../examples/happyclaw-site/experience.json' with {type:'json'};
 import {exportRun,publicExecutionBrief} from '../packages/harness-core/export.js';
-import {createRun,loadRun,saveCapture,saveDiagnosis,confirmFinding,savePlan,readVerifiedExecutionPlan,saveEvaluation,saveVisualReview} from '../packages/harness-core/store.js';
+import {createRun,loadRun,saveCapture,saveDiagnosis,saveFindingAssessment,saveRepairScope,confirmFinding,savePlan,readVerifiedExecutionPlan,saveEvaluation,saveVisualReview} from '../packages/harness-core/store.js';
 import {captureWithDesignSystem} from '../packages/harness-core/design-system.js';
 import {buildRunReport} from '../packages/harness-core/report.js';
 import {assertVisualReview} from '../packages/harness-core/visual-review.js';
 import {diagnoseRun} from '../packages/harness-core/diagnosis.js';
-import {diagnoseBaseline} from '../packages/workbench/baseline-diagnosis.js';
-import {runAiVisualReview} from '../packages/workbench/ai-review.js';
+import {diagnoseBaseline} from '../packages/harness-core/baseline-diagnosis.js';
+import {runAiVisualReview} from '../packages/harness-core/ai-review.js';
 import {selectResource} from '../packages/harness-core/reference-resources.js';
 import {workflowState} from '../packages/harness-core/workflow.js';
 import {EXPERIENCE_INSTRUCTIONS,EXPERIENCE_POLICY,AUDIT_DIMENSIONS,REVIEW_DIMENSIONS,confirmedRepairImpact,experienceContext,saveExperienceRecord,experienceFor,assertExperienceAssessments} from '../packages/harness-core/experience-orchestration.js';
@@ -26,7 +26,7 @@ const original='before/desktop.png';
 async function fixture(t,{sourceBound=false,extraOriginals=[]}={}){
  const root=await mkdtemp(join(tmpdir(),'hh-experience-'));t.after(()=>rm(root,{recursive:true,force:true}));
  const spec=structuredClone(sample);spec.project={...spec.project,name:'Renewal protocol fixture',goal:'Help domain owners identify an upcoming renewal and decide what to do',audience:'Domain owners',task:'Find upcoming renewal, understand cost and choose next action'};
- spec.evidence.push({id:'E-request',state:'page',observation:'User request: Keep the calendar',origin:'authored-sample'});
+ spec.evidence.push({id:'E-request',state:'page',observation:'User request: Keep the calendar',origin:'user-request'});
  const {directory}=await createRun({spec,url:'http://localhost',outputRoot:root,experiencePolicy:EXPERIENCE_POLICY});
  const capture=async phase=>{
   const path=`${phase}/desktop.png`;
@@ -282,6 +282,32 @@ test('next prepares a budgeted review, which still rejects a preservation pass f
   const context=JSON.parse(await readFile(join(cwd,'review-context.json'))),refs=[original,'after/desktop.png'];await writeFile(join(cwd,'review-result.json'),JSON.stringify({[context.reviewResponsibility.decisionField]:'pass',screenshotRefs:refs,findings:[],rationale:'Synthetic scoped repair only',limitations:['Not actual visual evidence'],designComparison:{verdict:'preserved',reason:'Only a local repair; no hierarchy benefit established',screenshotRefs:refs},experienceAssessments:REVIEW_DIMENSIONS.map(dimension=>({dimension,verdict:'pass',reason:'Synthetic contract result only',screenshotRefs:refs}))}));
  }}),/design improvement goal requires/);
  assert.equal((await loadRun(f.directory)).manifest.visualReviews.length,0);assert.equal((await loadRun(f.directory)).manifest.judgment,null);
+});
+
+test('a delegated @2 scope freezes the diagnosis before the design decision and remains plannable',async t=>{
+ const {directory,audit,decision}=await fixture(t);
+ audit.version=decision.version='task-design-review@2';
+ audit.task.goal={version:'design-goal@1',kind:'repair',requestQuote:'Help visitors',criteria:['Explain the renewal price'],preserve:['Existing navigation'],allowedChanges:['Renewal content']};
+ await saveExperienceRecord(directory,'audit',audit);
+ const diagnosis=diagnoseRun({run:await loadRun(directory)});
+ const finding={...diagnosis.findings.find(item=>item.id==='F1'),id:'TRANSIENT',sources:[{type:'deterministic',id:'fixture'}]};
+ diagnosis.findings.push(finding);
+ await saveDiagnosis(directory,diagnosis);
+ await saveFindingAssessment(directory,{findingId:finding.id,verdict:'defect',note:'Synthetic observed behavior with alternatives checked',evidenceRefs:finding.evidenceRefs});
+ await saveRepairScope(directory,{findingId:finding.id});
+ const original=await readFile(join(directory,'diagnosis.json'));
+ const cli=fileURLToPath(new URL('../scripts/harness.mjs',import.meta.url));
+ await assert.rejects(promisify(execFile)(process.execPath,[cli,'diagnose','--run',directory]),/frozen after scope confirmation/);
+ assert.deepEqual(await readFile(join(directory,'diagnosis.json')),original);
+ decision.findingId='AUTOMATIC_REPAIR';
+ await saveExperienceRecord(directory,'decision',decision);
+ const planned=await savePlan(directory,decision.findingId);
+ assert.deepEqual(await saveRepairScope(directory,{findingId:finding.id}),planned);
+ await assert.rejects(saveRepairScope(directory),/different repair scope/);
+ await assert.rejects(saveRepairScope(directory,{findingId:'F1'}),/different repair scope/);
+ assert.deepEqual((await loadRun(directory)).manifest,planned);
+ const {brief}=await readVerifiedExecutionPlan(await loadRun(directory));
+ assert.match(brief,/TRANSIENT/);
 });
 
 test('a new goal-bound decision requires independently cited criteria and the report preserves their source links',async t=>{

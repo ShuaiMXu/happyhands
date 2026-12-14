@@ -1,4 +1,5 @@
 import {readVerificationFile,verificationHash} from './verification.js';
+import {requestEvidence} from './quickstart.js';
 
 export const findingDiagnosisHash=diagnosis=>verificationHash(JSON.stringify(diagnosis));
 // Scheduling metadata must not reopen an already rejected candidate. Keep the
@@ -29,10 +30,18 @@ export async function readFindingAssessments(run,diagnosis){
  return record.assessments;
 }
 
-export function requiresFindingAssessment(finding,diagnosis){
+export function requiresFindingAssessment(finding,diagnosis,spec){
  if(finding.verificationStatus==='supported')return false;
- const requested=(finding.sources||[]).some(source=>source.type==='experience-spec')&&finding.evidenceRefs?.some(id=>diagnosis?.evidence.some(item=>item.id===id&&item.type==='authored-observation'&&item.source==='authored-sample'));
- return !requested;
+ if(finding.verificationStatus!=='authored-candidate'||finding.sources?.length!==1)return true;
+ const [source]=finding.sources;
+ if(source.type!=='experience-spec'||source.id!==finding.id)return true;
+ const declared=spec?.findings.find(item=>item.id===finding.id);
+ if(!declared||finding.title!==declared.title||finding.proposal!==declared.proposal)return true;
+ return !requestEvidence(spec,declared).some(row=>{
+  const ref=`spec:${row.id}`;
+  const cited=diagnosis.evidence.find(item=>item.id===ref);
+  return finding.evidenceRefs.includes(ref)&&cited?.type==='authored-observation'&&cited.source===row.origin&&cited.state===row.state&&cited.observation===row.observation;
+ });
 }
 
 export function findingIsExcluded(finding,assessments){

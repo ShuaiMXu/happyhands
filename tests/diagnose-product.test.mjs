@@ -51,7 +51,7 @@ test('lightweight diagnosis shares the stage while retaining narrow coverage and
   assert.equal((await loadRun(directory)).manifest.judgment, null);
 });
 
-test('project diagnosis executes current default Skills and retains failure for the workbench', async t => {
+test('project diagnosis executes current default Skills and retains failure for later review', async t => {
   const input = await fixture(t), progress = [];
   const result = await diagnoseProduct(input.directory, {
     ...input, strategy: 'project', modelFailure: 'record',

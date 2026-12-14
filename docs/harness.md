@@ -4,31 +4,33 @@ The local Harness turns one evidence-backed finding into a reviewable change. It
 
 For the installed lightweight Skill, see [lightweight setup](lightweight.md). In the source-checkout command examples below, replace `pnpm harness` with `node /actual/installed/skill/bin/happyhands.mjs` when using that package from your product directory. The narrow entry uses `start --config`, selected references and explicitly source-bound captures, with the same execution and acceptance ledger.
 
-## Workbench automatic repair
+## Follow the current run
 
-For an existing-page review, the primary workflow is **Diagnose → Repair → Verify → Final review**. After diagnosis, **Fix automatically** delegates the current evidence-backed candidates to the agent. A candidate-specific action repairs that candidate; the main action includes all eligible candidates. There is no intermediate issue-confirmation or plan-approval dialog. Existing CLI/manual commands below remain available for explicit scoped integrations.
+Use `pnpm harness next --run RUN` after each stage. Replace `RUN` with the directory returned by the entry command. Read `cli.actor`, `cli.steps` and any blocking reason. Fill placeholders from the actual task, evidence and user decisions. The CLI prints proposed commands without running them.
 
-The service saves a source-bound `repair-request.json`, records `authority: user-delegated` (not human verification), generates an integrity-bound plan, and uses the existing isolated execution, recapture, structural checks and independent review pipeline. The agent must reproduce candidates first, skip false positives and report repaired/skipped/unresolved IDs. Stale source, incomplete model diagnosis, changed requests and duplicate submissions stop execution. A repair click never records final acceptance, pushes, merges or deploys. The final human decision is unchanged; failed QA cannot be accepted as a pass.
+For an existing page, capture the baseline, record an experience audit, diagnose it and assess candidates. Use `next --run RUN --authorized-finding FINDING_ID` for one authorized finding or `repair-scope --run RUN --all true` for an authorized batch. Before execution, repeating the same selection preserves the plan. Start a fresh review to change the scope. Check the evidence, skip false positives and report what was repaired, skipped or left unresolved.
 
-The workbench shell mirrors the website's Radix Luma tokens and `hh-theme` preference. Its theme never changes target screenshots or the design system of an embedded project. New-project bootstrap/Foundation creation remains a separate workflow.
+A repair needs a design decision, a scoped plan, isolated execution, matched captures, evaluation and independent review. Record the user's final judgment separately. When the verified diagnosis has no reportable findings, generate a diagnostic report and stop.
 
 ## Requirements
 
-- Node.js and pnpm (`pnpm install` at the repository root).
-- Installed Chrome or Edge for browser capture. Use `--browser msedge` if Chrome is unavailable.
-- A running local or public HTTP(S) preview of the app.
-- A valid Experience Spec such as `examples/happyclaw-site/experience.json`.
-- A supported coding agent CLI and a clean local Git checkout, only for the optional `execute` stage. Run `pnpm harness agents` to see which are registered.
+- Use the versions in `package.json` and run `pnpm install` at the repository root.
+- Browser capture needs Chrome or Edge. Use `--browser msedge` on `quickstart` or `capture` for Edge.
+- For an existing page, provide a running HTTP(S) preview or a project config with a preview command. `quickstart` can generate the Experience Spec and Capture Plan.
+- Automated diagnosis and visual review need a configured model with image input. For isolated edits, use a clean Git checkout and a registered agent or `--agent self`. List the adapters with `pnpm harness agents`.
 
 ## One finding, one run
 
-For a first review, put the repository, preview command and Experience Spec in a project config. One command validates the Git checkout, starts the preview when configured, waits for a healthy page, creates the run and captures matched desktop/mobile baseline evidence:
+With a running preview, use `quickstart` to create the inputs and capture the desktop and phone baseline. Check `capture.status` in the JSON response and use the returned `run` path.
 
 ```bash
-pnpm harness onboard --config examples/happyclaw-site/project.json
+pnpm harness quickstart --repo ../your-app --url http://127.0.0.1:4321/ --task "Create the first task from an empty project"
+pnpm harness next --run RUN
 ```
 
-The command prints the new run directory. Its `run.json` records the repository commit and dirty state, launch description, URL, browser, viewports and onboarding result. `start.env` can provide framework settings such as disabling telemetry in restricted environments. If browser capture fails after a run is created, the error remains visible in the run rather than being recorded as a successful baseline. The included HappyClaw config has case-specific relative repository/start paths, a capture plan and verification scripts. Copy it and review all paths, source anchors, states and checks for your actual checkout before running; it is not a generic ready-to-run project configuration. For a new project, the local Workbench can inspect the repository and propose a preview configuration first; see [local startup](local-workbench.md).
+If you already have a project config, choose one entry point. For an existing visual review, `pnpm harness start --config project.json` checks the running preview and creates a run. Capture the baseline separately as directed by `next`. To launch a configured preview, probe the entry routes and capture the baseline in one operation, use `pnpm harness onboard --config project.json`. It also supports first renders.
+
+The config under `examples/happyclaw-site/` uses case-specific paths, source anchors, states and verification scripts. Adapt them to the actual repository before use. `run.json` records the repository revision, dirty state, preview settings and onboarding result.
 
 To make an interactive task the baseline, add a Capture Plan to the project config. The plan supplies the review start address when `url` is omitted, and onboarding records every reachable and unreachable state:
 
@@ -42,7 +44,7 @@ To make an interactive task the baseline, add a Capture Plan to the project conf
 }
 ```
 
-The Workbench pairs Before and After by `stateId + configurationId`, so a checkout state cannot be silently compared with a home-page screenshot. A failed replay stays visible with its action error.
+The evaluator pairs before and after captures by `stateId + configurationId`, so a checkout state cannot be silently compared with a home-page screenshot. A failed replay stays visible with its action error.
 
 A state may declare an optional source-backed region. This is explicit evidence rather than source inference: `selector` must match exactly one visible DOM element, while `source.file`, `source.line` and `source.anchor` must match a real line inside the reviewed repository. The same anchor must also appear in the matched element's rendered HTML, so the DOM and source checks cannot pass as two unrelated facts. Prefer a stable attribute such as `data-review-region="hero"`. The capture records the element bounds, component name, file hash and verification method. Any mismatch makes that state unreachable instead of publishing a guessed location:
 
@@ -60,40 +62,49 @@ A state may declare an optional source-backed region. This is explicit evidence 
 
 Project onboarding supplies the reviewed repository automatically. With the manual `capture --plan` command, add `--repo` whenever the plan contains source-backed regions; for an after capture, point it at the changed worktree.
 
-The manual equivalent remains available when a preview is already running:
+For manual setup, run `pnpm harness init --spec experience.json --url http://127.0.0.1:4321/`, then capture the baseline. Skip this step if `quickstart` or `onboard` already captured it. The example uses a Capture Plan to replay multiple task states.
 
 ```bash
-pnpm harness init --spec examples/happyclaw-site/experience.json --url http://127.0.0.1:4321/
-# Copy the printed run directory into the commands below.
-pnpm harness capture --run .harness/runs/RUN_ID --phase before
-pnpm harness skills
-pnpm harness skill --run .harness/runs/RUN_ID --skill foundation-extractor --repo ../your-app
-pnpm harness skill --run .harness/runs/RUN_ID --skill consistency-auditor --repo ../your-app
-pnpm harness skill --run .harness/runs/RUN_ID --skill visual-hierarchy-reviewer
-pnpm harness diagnose --run .harness/runs/RUN_ID
-pnpm harness next --run .harness/runs/RUN_ID
-pnpm harness confirm --run .harness/runs/RUN_ID --finding F1 --verdict supported --note "The current page still shows this problem."
-pnpm harness plan --run .harness/runs/RUN_ID --finding F1
-pnpm harness execute --run .harness/runs/RUN_ID --repo ../your-app
-# Start the preview of the worktree printed by execute, then capture its URL.
-pnpm harness capture --run .harness/runs/RUN_ID --phase after --url http://127.0.0.1:4322/
-pnpm harness evaluate --run .harness/runs/RUN_ID
-pnpm harness attest --run .harness/runs/RUN_ID --input visual-qa.json
-pnpm harness judge --run .harness/runs/RUN_ID --decision accept --reason "The main task is clearer on both screen sizes."
-pnpm harness status --run .harness/runs/RUN_ID
-pnpm harness export --run .harness/runs/RUN_ID
+pnpm harness capture --run RUN --phase before --plan capture-plan.json --repo ../your-app --bind-evidence true
 ```
 
-For a task that crosses UI states without distinct URLs, author a Capture Plan and replay it for both phases:
+Inspect the original captures and project rules. Choose `app-screen` for a working interface or `public-page` for a website or landing page. Use the method step for the relevant topic if you need guidance. Write `audit.json` against the schema returned by the record step.
 
 ```bash
-pnpm harness capture --run .harness/runs/RUN_ID --phase before \
-  --plan examples/capture-plan.example.json --repo ../your-app
-
-# After the scoped edit, point the plan's start URLs at the changed preview.
-pnpm harness capture --run .harness/runs/RUN_ID --phase after \
-  --plan capture-plan.after.json --repo ../changed-worktree
+pnpm harness experience --run RUN --phase context --step inspect --surface app-screen
+pnpm harness experience --run RUN --phase context --step method --surface app-screen --topic hierarchy-content
+pnpm harness experience --run RUN --phase context --step record --surface app-screen
+pnpm harness experience --run RUN --phase audit --input audit.json
+pnpm harness next --run RUN
 ```
+
+Run only the relevant checks before diagnosis, for example `pnpm harness skill --run RUN --skill foundation-extractor --repo ../your-app`. Use `model-diagnose` for a screenshot-aware diagnosis or `diagnose` for the deterministic alternative. Follow [the candidate assessment steps](#task-specific-experience-orchestration) before selecting a repair. For a delegated repair, use the finding ID returned by `next` for the decision and plan. It can differ from the original finding ID.
+
+```bash
+pnpm harness experience --run RUN --phase context
+# Write decision.json against the returned schema for the confirmed scope.
+pnpm harness experience --run RUN --phase decision --input decision.json
+pnpm harness next --run RUN
+pnpm harness plan --run RUN --finding CONFIRMED_ID
+```
+
+When authorized to edit, inspect the brief and start the chosen agent. For `self`, make the edit in the returned worktree and record it with `execute-finish`. Other registered agents finish through `execute`.
+
+```bash
+pnpm harness execute --run RUN --repo ../your-app --agent self
+# Edit only the prepared worktree, then finish the execution.
+pnpm harness execute-finish --run RUN
+```
+
+Start the changed preview. Keep the original state IDs, configurations and actions, and update the plan's start URLs to the changed preview. Substitute its actual URL and worktree below.
+
+```bash
+pnpm harness capture --run RUN --phase after --url http://127.0.0.1:4322/ --plan capture-plan.after.json --repo ../changed-worktree --bind-evidence true
+pnpm harness evaluate --run RUN
+pnpm harness next --run RUN
+```
+
+Follow the returned verification and [independent review](#screenshot-aware-visual-review) steps. Present the originals, results and limitations to the user before recording their decision with `judge`.
 
 A plan names configurations rather than assuming desktop/mobile and names task states independently of URLs. Each state starts fresh and replays `navigate`, accessible-role `click`, labelled-field `fill`, and visible-text `wait-for` actions in order. A failed action records the state as unreachable with its error and action index while the remaining states continue. Evaluation matches `stateId + configurationId`; a missing changed state becomes `stateReached: false` evidence.
 
@@ -101,15 +112,15 @@ First model diagnosis retains the complete capture scope and inspects up to 96 o
 
 Read the baseline screenshots before confirming. If the page has already changed, record `--verdict stale` with a note. A stale finding cannot be planned or executed. `execute` is an explicit step; it creates a `pd/RUN_ID` branch in a new Git worktree, retains the agent log and does not push or deploy. You may capture and evaluate a change made outside the Harness, but the run will show no agent execution; identify that change separately when reviewing it.
 
-`next` reads the run ledger and returns the current stage, the next valid command and any blocking reason. The state machine enforces baseline → diagnosis → human confirmation → plan → execution → matched render → structural evaluation → independent Visual QA → human judgment. A run defaults to three rounds and a 60-minute execution window. The window bounds the agent process itself, measured from the moment `execute` starts, so reading screenshots and confirming a finding at your own pace does not consume it; an agent that overruns is stopped and the run records `timedOut`. Exceeding either limit requires fresh evidence in a new run. Acceptance reasons are optional; rejection and evidence re-review reasons remain required. An explicit human decision and its timestamp are still recorded. An `accept` decision requires passing independent Visual QA; failed Visual QA may only be rejected, so a visible regression cannot be recorded as accepted.
+The default limits are three attempts and a 60-minute execution window. The timer starts at execution, so inspecting the original screenshots beforehand does not consume it. A timed-out agent leaves its worktree and log for inspection. Acceptance requires passing independent Visual QA and an explicit human decision. A rejection requires a reason.
 
-Every run is stored in `.harness/runs/RUN_ID/` and ignored by Git. `run.json` is the stage ledger, `experience.json` is the run's spec copy, `before/` and `after/` contain screenshots and DOM summaries, `skills/` contains immutable versioned Skill results, `execution-brief.md` is the scoped task handed to whichever agent executes (runs created before multi-agent support recorded it as `codex-brief.md` and still read it through `run.json`), and `evaluation.json` contains deterministic checks and before/after references. A Skill can run once per review run so later output cannot silently replace its evidence. A failed agent run retains its worktree and log. The evaluator checks HTTP response, H1 presence and horizontal overflow at identical viewport sizes; a person must assess the screenshots and user task before accepting a change.
+Source checkout commands default to `.harness/runs/RUN_ID/`. The installed CLI uses `HAPPYHANDS_RUNS_DIR` or `~/.happyhands/runs/` unless you specify an output root. `run.json` is the stage ledger, `experience.json` is the run's spec copy, `before/` and `after/` contain screenshots and DOM summaries, `skills/` contains immutable versioned Skill results, `execution-brief.md` is the scoped task handed to whichever agent executes (runs created before multi-agent support recorded it as `codex-brief.md` and still read it through `run.json`), and `evaluation.json` contains deterministic checks and before/after references. A Skill can run once per review run so later output cannot silently replace its evidence. A failed agent run retains its worktree and log. The evaluator checks HTTP response, H1 presence and horizontal overflow at identical viewport sizes; a person must assess the screenshots and user task before accepting a change.
 
-The workbench turns an observed Design Foundation into an explicit human decision. Each token, component, pattern and brand asset must be approved, replaced or deprecated; principles and voice can be corrected before approval. Approval writes an immutable `foundation-VERSION.json`, updates the run snapshot and freezes once page planning begins. The workbench can compare the candidate with approved versions from the same connected repository. Bootstrap execution checks that its plan still references the same approval version and records that version in execution provenance.
+Record a reviewed Design Foundation with `pnpm harness foundation-approve --run RUN --input foundation-approval.json`. The approval writes an immutable `foundation-VERSION.json` and updates the run snapshot. Bootstrap execution checks that the plan still references the approved version.
 
 A fresh review may use an accepted parent only after checking the same canonical repository, active human acceptance, bound passing independent QA and the accepted source input snapshot. The current source delta is recomputed against that snapshot; the previous execution's `changedFiles` is not reused as the current change. Old unbound evidence, withdrawn decisions and unknown source/configuration provenance fall back to full review.
 
-Reduced state capture additionally requires complete before/current module graphs and explicitly declared whole-state `sourceEntries`, with compatible task, actions, configurations and capture contracts. Unknown dependencies, global assets or unclassified changes retain full capture. The immutable capture plan records selected and unreviewed states; code or ignored package configuration drift outside that plan blocks recapture. Use the Workbench's full-review action to establish a new complete baseline when needed. See [actual incremental capture](incremental-capture-selection-2026-10-18.md) and [package configuration snapshots](package-config-snapshots-2026-10-18.md). This engine behavior does not promote the contract-only incremental Skill to operational maturity.
+Reduced state capture additionally requires complete before/current module graphs and explicitly declared whole-state `sourceEntries`, with compatible task, actions, configurations and capture contracts. Unknown dependencies, global assets or unclassified changes retain full capture. The immutable capture plan records selected and unreviewed states; code or ignored package configuration drift outside that plan blocks recapture. For a fresh complete baseline, start a new review with the full Capture Plan. See [actual incremental capture](incremental-capture-selection-2026-10-18.md) and [package configuration snapshots](package-config-snapshots-2026-10-18.md). This engine behavior does not promote the contract-only incremental Skill to operational maturity.
 
 Expertise releases are separate from individual Skill results. `pnpm expertise publish` writes an immutable release manifest only after deterministic regression passes without unexplained changes and an independent model review records its reviewer and reason. `activate` and `rollback` point at an existing immutable release and append an activation audit record; they never rewrite the release.
 
@@ -144,7 +155,7 @@ pnpm harness execute --run .harness/runs/RUN_ID --repo ../your-app
 # Start the preview of the worktree printed by execute, then capture the route it built.
 pnpm harness capture --run .harness/runs/RUN_ID --phase after --url http://127.0.0.1:4322/jobs
 pnpm harness evaluate --run .harness/runs/RUN_ID
-pnpm harness judge --run .harness/runs/RUN_ID --decision accept --reason "The operator can start a job and recover from a failed step."
+pnpm harness next --run .harness/runs/RUN_ID
 ```
 
 `next` knows the difference: a bootstrap run is pointed at `baseline`, Foundation Approval, then `plan`, and never at a baseline capture it cannot take. The approval is stored as `foundation-VERSION.json`; it is immutable after planning begins and is included in an exported review. `diagnose` is unavailable in a bootstrap run because there is nothing rendered to diagnose. Once the first render is accepted it becomes the baseline of the next run, so a surface passes through bootstrap once and then stays in the normal review loop. Without a project config, `pnpm harness init --spec FILE --mode bootstrap` followed by `pnpm harness baseline --run DIRECTORY --reason TEXT` does the same thing by hand.
@@ -170,15 +181,15 @@ pnpm harness attest --run .harness/runs/RUN_ID --input visual-review.json
 
 An attestation declares whether the reviewer is a human or model, its name/version, a pass/fail/needs-evidence verdict, cited screenshots, findings, confidence, rationale and limitations. The Harness rejects screenshots that are absent from the run. Visual QA additionally requires matched before/after evidence for the planned scope and devices. A passing review cannot contain unresolved findings, and a failing review must contain at least one. Reviews are stored separately under `reviews/`; they do not overwrite the original Skill result or create an Experience Score. Explicit replacement preserves the earlier review and its evidence binding rather than rewriting it.
 
-The local Workbench also runs screenshot-aware independent Codex QA, including regional and cross-region review of supplied originals. It requires a working Codex CLI and cannot certify uncaptured routes or unseen interaction states. The deterministic `visual-qa-evaluator` Skill alone does not execute this model review.
+For a native, screenshot-aware review, use `pnpm harness model-review --run RUN --preflight-only true`. Inspect the planned inputs and calls, then follow the budgeted command returned by `next`. This review covers only the supplied evidence. The deterministic `visual-qa-evaluator` Skill alone does not run the model.
 
 New attestations have a durable binding to their exact review bytes, original screenshot hashes and relevant task/capture context. Acceptance, cached model review and export revalidate this binding. An attestation-time snapshot does not prove an external reviewer actually inspected those bytes. Legacy unbound reviews retain their explicitly documented compatibility path; they are not silently upgraded into bound history for incremental reuse. See [binding guarantees and limits](visual-review-evidence-binding-2026-10-18.md).
 
 ## Choosing a coding agent
 
-To coordinate this workflow from DeepSeek Harness without opening the HappyHands workbench, see the [DSH workflow](dsh.md) / [DSH 调用流程](dsh.zh-CN.md). DSH is an external operator here; a dedicated execution adapter and a DSH-only diagnosis/review loop are not available.
+To coordinate the CLI from DeepSeek Harness, see the [DSH workflow](dsh.md) / [DSH 调用流程](dsh.zh-CN.md). DSH is an external operator here; a dedicated execution adapter and a DSH-only diagnosis/review loop are not available.
 
-Any AI CLI can participate in the external coding-agent workflow when it has the required local access. Codex and Claude Code are built-in adapters for both `execute` and the read-only model calls (`model-diagnose`, `model-review`, selected with `--agent`, or `HAPPYHANDS_MODEL_AGENT` in the workbench). Other CLIs can be declared in `~/.happyhands/agents.json`; see [agent adapters](../skills/happyhands/references/agent-adapters.md). Codex remains the default and the only adapter for artifact image generation. Changes made outside the Harness can be captured and evaluated, but have no Harness agent-execution record and must be identified separately.
+Any AI CLI can participate in the external coding-agent workflow when it has the required local access. Codex and Claude Code are built-in adapters for both `execute` and the read-only model calls (`model-diagnose`, `model-review`, selected with `--agent`, or `HAPPYHANDS_MODEL_AGENT` for model calls). Other CLIs can be declared in `~/.happyhands/agents.json`; see [agent adapters](../skills/happyhands/references/agent-adapters.md). Codex remains the default and the only adapter for artifact image generation. Changes made outside the Harness can be captured and evaluated, but have no Harness agent-execution record and must be identified separately.
 
 `execute` runs the registered agent selected for the invocation. `pnpm harness agents` lists what is registered; `--agent ID` picks one and `--command PATH` relocates its binary without changing its flags.
 
@@ -224,19 +235,20 @@ Export is refused for a missing baseline, unreachable or ambiguous pair, changed
 
 Matching metadata and fingerprints do not establish that a server rendered the intended source, that live data was identical, or that the change improved the task. Inspect the originals, actual preview and applicable checks, and retain independent review plus explicit human judgment. Sharing is a separate action; image contents are not automatically redacted.
 
-## Open a saved run in the web workbench
+## Read a report and archive a run
 
-`export` copies a finished run into `public/runs/`, which Vite serves at `/runs`. The review workspace lists every exported run in its case picker beside the two bundled examples, and shows the selected run's before/after screenshots, structural checks, Skill results and recorded decision.
+`report` writes an HTML file you can open locally. It defaults to `RUN/report.html`. Use `--out FILE` for another path. `status` prints the current run ledger and workflow stage as JSON.
 
 ```bash
-pnpm harness export --run .harness/runs/RUN_ID   # --out changes the destination
-pnpm harness reindex                             # rebuild index.json after deleting a run folder by hand
-pnpm dev                                         # then open /apps/designer/
+pnpm harness status --run RUN
+pnpm harness report --run RUN
+pnpm harness export --run RUN --out ../review-archive
+pnpm harness reindex --out ../review-archive
 ```
 
-Export copies an allow-list: `run.json`, `experience.json`, `evaluation.json`, `execution-brief.md` (or the older `codex-brief.md` name the run recorded), the two capture folders, `skills/` and governed `reviews/`. It never copies the Git worktree or `agent-events.jsonl`, because a worktree is a second copy of the target repository and the agent log echoes repository content and local paths. The published `run.json` also reduces the absolute worktree path to a bare name and records only whether a log was retained.
+`export` copies an allow-list of artifacts into the chosen directory and updates `index.json`. It requires a baseline capture, or the first render for bootstrap. Run `reindex` only to rebuild the index after changing the archive's run directories.
 
-The page is read-only for runs. A run keeps its decision in `.harness/runs/RUN_ID/`, so record one with `pnpm harness judge`; the judgment control is disabled while a run is open. `public/runs/` is ignored by Git, so exporting does not commit evidence about someone else's product.
+The archive can include the run ledger, Experience Spec, original screenshots, Skill results, scoped brief, evaluation and review records. Older runs may use `codex-brief.md` in place of `execution-brief.md`. The export omits the Git worktree and raw agent event log. Inspect the remaining content for private material before sharing. Keep the original run directory for continued work and record the user's decision there with `pnpm harness judge --run RUN --decision DECISION --reason "REASON"`, using their actual `accept` or `reject` decision.
 
 For the HappyClaw case, use the supplied `happyclaw-site` repository as the source of truth. The public `happyclaw.cc` deployment differs from that repository, so a local comparison is not a claim about what is live. See [the case record](happyclaw-case.md) and [the architecture](architecture.md).
 
@@ -252,7 +264,7 @@ QA 将同一状态的 before/after 原图保留成对，先排列默认整页与
 
 ## 专项验证自动进入独立复核
 
-项目配置可以声明 `verificationChecks`。CLI 需先用带此配置的 `onboard` 或 `start` 建立 Run，再 `capture --phase after` 和 `verify`；CLI 与工作台共用采集时的指纹边界。没有专项配置的普通采集保持原有范围，不要求完整仓库指纹。工作台在 after 原生采集完成后、同一个受管理预览关闭前执行这些脚本。正常布局检查先于正常交互，辅助压力检查排在最后。脚本不需要自己组装独立 review 提示词，也不需要手动搬运报告或截图。
+项目配置可以声明 `verificationChecks`。用带此配置的 `onboard` 或 `start` 创建 Run，完成改动后的采集和 `evaluate`，再按 `next` 返回的命令运行 `verify`。先验证正常布局与交互，再进行辅助压力检查。独立复核会读取已登记的专项证据。
 
 ```json
 {
@@ -272,7 +284,7 @@ QA 将同一状态的 before/after 原图保留成对，先排列默认整页与
 
 `{url}` 是受管理预览地址，`{out}` 是本次专用输出目录，`{harness}` 是当前 Harness 目录，`{context}` 是绑定当前 Run、capture hash、源码提交和扫描指纹的 JSON。脚本在目标源码目录中执行，参数以数组传入，不经过 shell；完整 Skill 不变，也不会自动安装上游工具。`stateIds` 必须对应 after 已登记状态。脚本输出 `{out}/result.json`，顶层必须包含 `status: pass|fail|needs-evidence`；其余字段完整保留，可记录每个断言、实际剪贴板读回、滚动几何或焦点路径。PNG 必须逐一声明。只输出适合随审阅导出的记录，不把凭证或原始进程日志写入 result。
 
-执行前后校验源码提交、工作区修改状态、源文件扫描指纹和预览入口响应指纹。工作台保留的未提交修改以 capture 时所有 Git 跟踪及非忽略文件的完整内容指纹绑定（包括 JSON、MJS、图片，不使用设计系统扫描子集代替源码），并记录 dirty 状态；不要求代理自行提交，也不把未提交内容说成提交版本。该响应指纹证明入口响应一致，不等于所有资源或物理设备认证。旧 capture 缺少完整仓库指纹、采集时的原图 hash 或预览响应指纹时，必须重新采集，不能追溯生成绑定。历史结果保持原样。模拟 Clipboard API 拒绝、200% 根字号模拟必须在 method/limitations 中说明，不能被描述成真实系统权限拒绝或浏览器缩放。
+执行前后校验源码提交、工作区修改状态、源文件扫描指纹和预览入口响应指纹。未提交修改以采集时所有 Git 跟踪及非忽略文件的完整内容指纹绑定（包括 JSON、MJS、图片，不使用设计系统扫描子集代替源码），并记录 dirty 状态；不要求代理自行提交，也不把未提交内容说成提交版本。该响应指纹证明入口响应一致，不等于所有资源或物理设备认证。旧 capture 缺少完整仓库指纹、采集时的原图 hash 或预览响应指纹时，必须重新采集，不能追溯生成绑定。历史结果保持原样。模拟 Clipboard API 拒绝、200% 根字号模拟必须在 method/limitations 中说明，不能被描述成真实系统权限拒绝或浏览器缩放。
 
 最多8份专项 JSON，总计256 KiB，以及12张、每张不超过12 MiB的原始 PNG；超限会报错，不截断或挑选通过记录。索引、结果和原图复制到 Run 的 `verification/`，逐文件保存 hash，并绑定 before/after 原始截图字节；受管理采集在 before 和 after 生成截图时均固化原图 hash，防止事后替换。拒绝路径穿越和符号链接。脚本退出成功但报告缺失、JSON 损坏、PNG 缺失或超限，同样登记为新的缺证版本，使旧通过结论失效。完整仓库指纹不静默截断：单文件超过64 MiB、总输入超过1 GiB，或包含未显式支持的符号链接/子模块时拒绝绑定。独立区域审阅收到对应状态的专项记录，跨区域和小范围单会话收到完整记录；模型必须返回 `verificationRefs` 并引用每张专项原图。正常检查失败或缺证会阻止 pass；辅助记录仍会交给审阅者，但不会自动要求改坏正常布局。专项执行记录不替代视觉审阅或人工判断。
 
@@ -288,13 +300,13 @@ pnpm harness verify --run .harness/runs/RUN_ID --managed true
 pnpm harness verify --run .harness/runs/RUN_ID --config project.json --repo /path/to/retained/worktree
 ```
 
-随后使用工作台原有“独立复核”主动作。证据更新使旧结论失效，新会话重新审阅全部计划范围，并收到旧结论作为上下文；旧 JSON 和证据版本原样保留，新结论写入独立文件，界面和导出保留历史链接。脚本失败或缺证时，主动作提供“补跑专项验证并复核”，在相同源码上重新启动受管理预览并生成新的不可变证据版本。正常专项已明确失败则仍需整改；修改源码后需要新 capture。已有人工作出判断的 Run 不再接受补证，应新建 Run。配置声明的必要脚本没有完成时，不会退回到无专项记录的旧审阅路径。HappyClaw 的现有脚本可用 `examples/happyclaw-site/verify-specialist.mjs` 适配输出协议，无须改写或裁剪设计 Skill。
+运行 `pnpm harness next --run RUN` 查看复核条件。若脚本故障或补充证据缺失，先确认采集后的源码未变，再按原配置补跑受影响的检查。新的专项记录会让旧复核结论失效，原记录保留。正常专项已明确失败时，先处理实际缺陷。修改已采集的源码需要新一轮取证。已做出人工判断的 Run 不再接受补证。
 
-工作台展示当前复核状态和保存人工接受前，都会重新校验专项记录、原图和索引。证据被删除或修改时，不再显示可接受的当前通过结果，须重新采集。离线导出仅是历史只读记录，不能直接执行接受操作。
+保存人工接受结论前，Harness 会重新检查专项记录、原图和索引。记录被删除或篡改会阻止接受。离线导出只用于查阅历史。
 
 ## Disputed visual findings
 
-In the local workbench, a failed model review can be rejected or independently re-reviewed with genuinely new, source-bound PNG counter-evidence. Open “处理复核问题”, choose “提交反证重新复核”, select/upload the evidence and state the method, actual results and limitations. The complete original failure stays in history. A fresh final reviewer must explicitly resolve every prior finding; unresolved findings and missing coverage block pass. A new pass only enables the human decision form, whose default remains empty. Existing human decisions, unchanged evidence, altered sources or broken parent bindings cannot be overridden. See [the real counter-evidence case](counter-evidence-review-2026-10-21.md).
+Keep the original finding and evidence when a review is disputed. Use `status` and `report` to inspect the recorded failure. A failed review cannot be accepted. Record a rejection only if the user chooses it. If the source needs correction, follow [the continuation workflow](#continuing-the-same-task). The [archived counter-evidence case](counter-evidence-review-2026-10-21.md) documents a historical review.
 
 ## Strict experience remediation
 
@@ -311,11 +323,13 @@ The operational Skill-to-stage mapping and current-page-first execution order ar
 
 ## Task-specific experience orchestration
 
-New lightweight `start` and `continue` reviews use the [audit → design decision → independent experience review](experience-orchestration.md) gates. Old low-level and workbench records are not retroactively assessed; submit an audit before diagnosis or continue in a new run. Page changes and human acceptance remain separately authorized.
+New lightweight `start` and `continue` reviews use the [audit → design decision → independent experience review](experience-orchestration.md) gates. Older records retain their original policy. For a new review, submit an audit before diagnosis or continue in a new run. Page changes and human acceptance remain separately authorized.
 
-When the user has already authorized repair of one diagnosed finding, call `next --run RUN --authorized-finding FINDING_ID`. Model candidates first require an operator judgment: `finding-assess --run RUN --finding ID --verdict defect|needs-evidence|not-issue --note TEXT --evidence EVIDENCE_ID`. Use actual evidence from that candidate and check normal alternatives and counterevidence. `next` returns this step when missing, then the `repair-scope` command bound to the diagnosis digest. The judgment is not human acceptance or new user approval. Raw measurement candidates remain observations; a `defect` label alone cannot qualify them. `needs-evidence` and `not-issue` decisions block repair, are retained separately from the original diagnosis and appear in reports. If no reportable candidate remains, deliver a diagnostic report without editing. Explicit authored user changes retain their own path. A changed diagnosis invalidates the prepared scope and previous judgments. Use ordinary `next` when approval is missing or the proposed change expands the approved scope.
+When the user has already authorized repair of one diagnosed finding, call `next --run RUN --authorized-finding FINDING_ID`. Model candidates first require an operator judgment: `finding-assess --run RUN --finding ID --verdict defect|needs-evidence|not-issue --note TEXT --evidence EVIDENCE_ID`. Use actual evidence from that candidate and check normal alternatives and counterevidence. `next` returns this step when missing, then the `repair-scope` command bound to the diagnosis digest. The judgment is not human acceptance or new user approval. Raw measurement candidates remain observations; a `defect` label alone cannot qualify them. `needs-evidence` and `not-issue` decisions block repair, are retained separately from the original diagnosis and appear in reports. If no reportable candidate remains, deliver a diagnostic report without editing. Explicit authored user changes retain their own path. If the underlying evidence changes, reassess the candidates and obtain the current scope before planning. Use ordinary `next` when approval is missing or the proposed change expands the approved scope.
 
-An unchanged, verified complete diagnosis is reused by `model-diagnose` without a new model call. A fresh attempt requires an explicit `--retry-reason` within the recorded budget; failure preserves the previous valid diagnosis. Source, capture, Foundation, observation or Skill-input changes block reuse and need inspection. For verification faults or missing supplemental evidence on an unchanged candidate, recover that stage instead of restarting diagnosis. Continuation remains required for immutable capture gaps or actual product source corrections after capture. Inspect retained edits and receipts after interruption before creating a new attempt; do not raise the budget just to finish a workflow.
+An unchanged, verified complete diagnosis is reused by `model-diagnose` without a new model call. A fresh attempt requires an explicit `--retry-reason` within the recorded budget. Failure preserves the previous valid diagnosis. Once the repair scope is confirmed, start a fresh review to change the diagnosis.
+
+After a batch fails, retry the same run with `--retry-reason TEXT`. With matching originals, methods, task and model runtime, only unfinished batches count toward `--max-model-calls`. Previous attempts still count toward the cumulative budget. Inspect changed inputs before retrying. Uncertain calls require a receipt, and missing usage blocks further calls under a token limit until reconciled. Recover verification faults at the affected stage. Use continuation for immutable capture gaps or changes to product source after capture.
 
 `continue` rejects a parent whose executor started but has not recorded completion. Recover the retained execution or report it as incomplete; creating a child must not bypass that unresolved stage.
 
@@ -334,11 +348,11 @@ The default Run still uses matched captures and independent visual review. Choos
 For the two browser checks, configure `capturePlan` with explicit viewports and local URLs, and set `start` to the project's preview command. Leave that port free. Harness starts and stops the preview from the baseline checkout and then from the candidate worktree, using the same configured address, routes and action replay in both phases. A pre-existing server on that port is rejected. The report binds the observed checkout, managed preview and entry-response fingerprint checked around each replay.
 
 ```bash
-hh start --config PROJECT.json
-hh verify --run RUN --phase before
+pnpm harness start --config PROJECT.json
+pnpm harness verify --run RUN --phase before
 # Apply the scoped fix in an isolated worktree and commit it.
-hh verify --run RUN --phase after --repo WORKTREE
-hh report --run RUN
+pnpm harness verify --run RUN --phase after --repo WORKTREE
+pnpm harness report --run RUN
 ```
 
 The before phase must reproduce the declared failure. The candidate must pass every matching check. `next`, `status` and `report` distinguish technical verification from independent visual QA and human judgment. Technical Runs use `technical-verified` and `visual: not-reviewed`. Browser actions and measurements are retained as JSON. For visual evidence or acceptance, use a visual Run against the actual candidate. A passing overflow check is limited to document overflow and does not establish whether content was clipped or the layout is good.
@@ -353,6 +367,6 @@ Passing independent QA for a newly recorded @2 decision requires a `criterionAss
 
 Use `model-review --run RUN --preflight-only true` with the intended agent and model to check originals, visual input and planned calls without a model turn. Unknown or unsupported image input keeps the originals local and reserves no calls. See [model capability settings](../skills/happyhands/references/agent-adapters.md). New @2 execution requires a chosen call ceiling (`--max-model-calls N` or persisted `maxCalls`). If the Run has no persisted call ceiling, `next` gives both the free preflight command and the review command with a call-limit placeholder. Use the preflight estimate to choose an explicit ceiling. `--model MODEL --resume-review true` enables same-run bound raw-batch recovery. Known failed-call retries require a reason; uncertain execution requires receipt reconciliation. A live pending owner cannot be declared not-started to free spending.
 
-`review-costs --run RUN` reports native visual-review usage; `review-budget --run RUN --input POLICY.json --reason TEXT` changes policy without resetting costs. POLICY accepts maxCalls, maxInputTokens, maxOutputTokens. Call ceilings use atomic reservations. Token thresholds stop the next call after observed usage; they are not hard per-call limits or a complete external-agent bill. GUI budget controls and external usage/image-delivery adapters remain unimplemented. `review-normalize` performs only validated reference conversions and never supplies semantic review or human acceptance.
+`review-costs --run RUN` reports native visual-review usage; `review-budget --run RUN --input POLICY.json --reason TEXT` changes policy without resetting costs. POLICY accepts maxCalls, maxInputTokens, maxOutputTokens. Call ceilings use atomic reservations. Token thresholds stop the next call after observed usage; they are not hard per-call limits or a complete external-agent bill. `review-normalize` performs only validated reference conversions and never supplies semantic review or human acceptance.
 
 Complete original coverage, existing source binding, accepted-parent incremental conditions, historical failures, continuation attempt budgets and final human judgment remain required. Synthetic protocol tests do not prove design improvement or real model-cost savings.

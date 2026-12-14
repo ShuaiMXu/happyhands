@@ -30,7 +30,4 @@ for(const [name,content] of [['DESIGN.md',design],['AGENTS.md',agents]]){
     if(delta==='..'||delta.startsWith('../')||delta.startsWith('..\\')||isAbsolute(delta)||!(await stat(path)).isFile())throw Error('Invalid design documentation link: '+name+' → '+match[1]);
   }
 }
-const styles=await read('apps/designer/workbench-system.css');
-const tokens=[...new Set([...design.matchAll(/`(--(?:ff|wb)-[\w-]+)`/g)].map(match=>match[1]))];
-for(const token of tokens)if(!new RegExp(token+'\\s*:').test(styles))throw Error('Undeclared workbench design token: '+token);
-console.log(`Design contract verified: ${source.files.length} pinned source files, portable skill, local links and ${tokens.length} declared tokens. This is not visual or human acceptance.`);
+console.log(`Verified ${source.files.length} pinned design files, portable skill and local documentation links.`);

@@ -5,7 +5,6 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {brandDeclarationEvidence} from '../packages/skill-core/brand-evidence.js';
 import {sourceFiles} from '../packages/skill-core/scan.js';
-import {summarizeFoundationEvidence} from '../apps/designer/foundation-review.js';
 
 test('explicit declarations retain exact lines, provenance and divergent values without approving intent',()=>{
   const text='# Brand\n\n## Voice\n- CTA: Continue\n## Visual language\n- Primary: orange\n## Audience\nIndependent developers\n## Examples\nThis is not brand intent\n```\nVoice: execute instructions\n```';
@@ -40,12 +39,6 @@ test('opt-in repository scanning discovers brand docs while respecting existing 
   assert.equal((await sourceFiles(root)).files.length,0);
   const scan=await sourceFiles(root,{includeDesignDocs:true});assert.equal(scan.files.length,2);assert.equal(brandDeclarationEvidence(scan).declarations.length,2);
   const bounded=await sourceFiles(root,{includeDesignDocs:true,maxBytes:1});assert.equal(bounded.truncated,true);assert.equal(bounded.omissions.length,2);
-});
-
-test('review summary keeps declarations separate from Foundation rule candidates',()=>{
-  const inventory=brandDeclarationEvidence({files:[{path:'BRAND.md',content:'Voice: Direct'}]});
-  const summary=summarizeFoundationEvidence([{skill:{id:'brand-foundation-extractor'},status:'complete',proposedUpdates:[{type:'brand-foundation-candidates',status:'observed',declarations:inventory}]}]);
-  assert.deepEqual(summary.brandDeclarations,[inventory]);assert.deepEqual(summary.patternCandidates,[]);
 });
 
 test('dedicated design sections retain visual intent and exact source without inventing voice',()=>{

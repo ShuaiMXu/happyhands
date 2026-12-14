@@ -62,7 +62,7 @@ async function executorCommand(agent) {
   for (const candidate of ['../packages/harness-core/agents.js', '../../../packages/harness-core/agents.js']) {
     let module;
     try { module = await import(new URL(candidate, import.meta.url)); } catch { continue; }
-    try { return module.resolveAgent(agent).command; } catch (error) { throw new Error(`Select --agent codex, claude-code or an agent declared in agents.json. ${error.message}`); }
+    try { return module.resolveAgent(agent).command; } catch (error) { throw new Error(`Select --agent self, codex, claude-code or an agent declared in agents.json. ${error.message}`); }
   }
   throw new Error(`Select --agent codex or claude-code; unknown agent "${agent}".`);
 }
@@ -78,6 +78,10 @@ export async function preflight({agent = 'codex', repo, url} = {}, {execute = ex
   }
   const tools = {};
   for (const [key, binary] of [['git', 'git'], ['executor', executor]]) {
+    if (key === 'executor' && agent === 'self') {
+      tools.executor = {status: 'not-required', reason: 'The operating agent edits the isolated worktree directly. Finish with execute-finish.'};
+      continue;
+    }
     try {
       tools[key] = {available: true, version: (await execute(binary, ['--version'], {timeout: 10000, maxBuffer: 65536})).stdout.trim()};
     } catch {
@@ -95,7 +99,9 @@ export async function preflight({agent = 'codex', repo, url} = {}, {execute = ex
   const checks = {
     browser: browsers.length ? {status: 'pass', installed: browsers, reason: 'Installed capture executable found. Browser launch is still unverified.'}
       : {status: 'fail', installed: [], reason: 'Install Chrome or Edge for the supported capture channels, then rerun doctor.'},
-    model: {status: 'unverified', reason: 'Executable presence does not verify model configuration or authentication. Make a read-only model attempt with the selected executor before repair.'}
+    model: {status: 'unverified', reason: agent === 'self'
+      ? 'Self supports editing only. Verify screenshot review separately with an independent vision-capable model.'
+      : 'Executable presence does not verify model configuration or authentication. Make a read-only model attempt with the selected executor before repair.'}
   };
   if (repo !== undefined) {
     try {
@@ -123,7 +129,7 @@ export async function preflight({agent = 'codex', repo, url} = {}, {execute = ex
       checks.preview = {status: 'fail', reason: 'The preview did not respond within five seconds. Start its actual server and check the exact URL.'};
     }
   }
-  const failed = Object.values(tools).some(tool => !tool.available) || Object.values(checks).some(check => check.status === 'fail');
+  const failed = Object.values(tools).some(tool => tool.available === false) || Object.values(checks).some(check => check.status === 'fail');
   return {node: process.version, agent, tools, checks, status: failed ? 'fail' : 'unverified', workbenchRequired: false,
     limitations: ['These read-only checks do not establish model access, a rendered UI state or source-bound screenshots.']};
 }
