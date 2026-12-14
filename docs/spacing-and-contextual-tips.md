@@ -1,6 +1,6 @@
 # Spacing and contextual information
 
-The report uses the existing workbench shell and Foundation. Spacing should express relationships: label, value and action belong together; distinct tasks need separation. Closed support sections are operable rows, not empty content cards. Repeated components should follow the project's spacing scale; dense tables and spacious editorial pages need different treatments. A pixel mismatch alone is not a usability finding.
+Spacing should express relationships: label, value and action belong together; distinct tasks need separation. Closed support sections are operable rows, not empty content cards. Repeated components should follow the project's spacing scale; dense tables and spacious editorial pages need different treatments. A pixel mismatch alone is not a usability finding.
 
 ## What to show
 
@@ -21,7 +21,7 @@ Review normal desktop and mobile first. Check default, expanded, error and recov
 
 ## Verification boundary
 
-Browser checks use the actual workbench at 1280px and its responsive page inside a 390 × 844 CSS px iframe. The iframe is a temporary local verification wrapper, not device emulation or a new product view. Main `d9d900f` provides the before comparison. A malformed local history index is an explicit synthetic error fixture; the actual retry clears the warning once the fixture is removed. An existing immutable HappyClaw export `05fd2161` is replayed without modifying its screenshots or human decision. No fresh HappyClaw target capture, mobile hardware certification or new Foundation approval is claimed.
+Historical browser checks used the retired workbench at 1280px and its responsive page inside a 390 × 844 CSS px iframe. The iframe is a temporary local verification wrapper, not device emulation or a new product view. Main `d9d900f` provides the before comparison. A malformed local history index is an explicit synthetic error fixture; the actual retry clears the warning once the fixture is removed. An existing immutable HappyClaw export `05fd2161` is replayed without modifying its screenshots or human decision. No fresh HappyClaw target capture, mobile hardware certification or new Foundation approval is claimed.
 
 Validation: 553 full tests, 55 focused integration/translation tests, 28 release regressions, design contract and production build passed. Independent initial review found a dynamic-error language-switch regression, corrected by retaining the raw error and translating the UI wrapper on language changes. The source error remains verbatim. Actual browser switching confirmed the fix; keyboard disclosure and failed/successful history retries preserved the selected case, open context and an unsaved synthetic rationale without saving a judgment. Reviewer sandbox/PNPM failures remain in the local audit rather than being reported as check passes.
 

@@ -3,7 +3,7 @@ import {loadDesignGuidance} from '../packages/skill-core/design-guidance.js';
 import test from 'node:test';import assert from 'node:assert/strict';
 import {access,mkdtemp,mkdir,readFile,writeFile,rm} from 'node:fs/promises';import {tmpdir} from 'node:os';import {join} from 'node:path';
 import {createRun,loadRun,saveCapture,saveDiagnosis,confirmFinding,saveRepairScope} from '../packages/harness-core/store.js';
-import {diagnoseRun,overridePriority} from '../packages/harness-core/diagnosis.js';import {diagnoseBaseline,assertBaselineResult} from '../packages/workbench/baseline-diagnosis.js';
+import {diagnoseRun,overridePriority} from '../packages/harness-core/diagnosis.js';import {diagnoseBaseline,assertBaselineResult} from '../packages/harness-core/baseline-diagnosis.js';
 import {exportRun} from '../packages/harness-core/export.js';
 const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aZ1sAAAAASUVORK5CYII=','base64');
 async function fixture(t){const root=await mkdtemp(join(tmpdir(),'baseline-model-'));t.after(()=>rm(root,{recursive:true,force:true}));const spec=JSON.parse(await readFile(new URL('../examples/happyclaw-site/experience.json',import.meta.url)));const run=await createRun({spec,url:'http://localhost',outputRoot:root,id:'model-test'});await mkdir(join(run.directory,'before'));await writeFile(join(run.directory,'before/desktop.png'),png);await saveCapture(run.directory,'before',{viewports:{desktop:{screenshot:'before/desktop.png',width:1,height:1}}});return {root,run:await loadRun(run.directory),cwd:join(root,'job')};}

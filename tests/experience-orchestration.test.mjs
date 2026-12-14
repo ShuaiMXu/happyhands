@@ -15,8 +15,8 @@ import {captureWithDesignSystem} from '../packages/harness-core/design-system.js
 import {buildRunReport} from '../packages/harness-core/report.js';
 import {assertVisualReview} from '../packages/harness-core/visual-review.js';
 import {diagnoseRun} from '../packages/harness-core/diagnosis.js';
-import {diagnoseBaseline} from '../packages/workbench/baseline-diagnosis.js';
-import {runAiVisualReview} from '../packages/workbench/ai-review.js';
+import {diagnoseBaseline} from '../packages/harness-core/baseline-diagnosis.js';
+import {runAiVisualReview} from '../packages/harness-core/ai-review.js';
 import {selectResource} from '../packages/harness-core/reference-resources.js';
 import {workflowState} from '../packages/harness-core/workflow.js';
 import {EXPERIENCE_INSTRUCTIONS,EXPERIENCE_POLICY,AUDIT_DIMENSIONS,REVIEW_DIMENSIONS,confirmedRepairImpact,experienceContext,saveExperienceRecord,experienceFor,assertExperienceAssessments} from '../packages/harness-core/experience-orchestration.js';

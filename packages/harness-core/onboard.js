@@ -62,7 +62,7 @@ export async function loadProjectConfig(path) {
       throw new Error('Explicitly set projectIdConfirmed: true to bind portable project memory across checkouts and prevent fork collisions.');
     }
   }
-  // CLI onboarding must calculate the same source snapshot as workbench configuration.
+  // Match the baseline snapshot used by source-bound capture.
   if(config.designSourcePaths!==undefined)config.designSources=await collectDesignSources(resolveFrom(base,config.repo),config.designSourcePaths);
   validateVerificationChecks(config.verificationChecks);
   validateEvidencePolicy(config.evidencePolicy);

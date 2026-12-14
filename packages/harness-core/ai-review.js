@@ -306,7 +306,7 @@ export async function runAiVisualReview(directory, options) {
     run.retryAttempt=await prepareEvidenceRetry(run,active,options.evidenceRetry);
     run.previousReview=(await readVisualReviewBinding(run,active,{requireBound:true})).review;
   }else if(active&&(options.retry||options.retryOnProtocolChange)){
-    run.retryAttempt=await prepareProtocolRetry(run,active,{reason:options.retry?.reason||'Explicit workbench re-review request after protocol upgrade.',optional:!options.retry});
+    run.retryAttempt=await prepareProtocolRetry(run,active,{reason:options.retry?.reason||'Explicit re-review request after protocol upgrade.',optional:!options.retry});
     if(run.retryAttempt)run.previousReview=(await readVisualReviewBinding(run,active,{requireBound:true})).review;
   }
   if(active&&!run.retryAttempt){const cached=(await readVisualReviewBinding(await loadRun(directory),active)).review;if(!options.preflightOnly&&!options.probeVision)return cached;}

@@ -65,7 +65,7 @@ flowchart LR
 
 ```mermaid
 flowchart TB
-    UI[Web Workbench / CLI / API]
+    UI[Agent / CLI]
 
     subgraph Control[Harness Control Plane]
       ORCH[Run Orchestrator]
@@ -222,7 +222,7 @@ flowchart LR
 | --- | --- | --- |
 | Experience Spec | 已实现 | 增加运行历史和迁移版本 |
 | 浏览器 before/after | 已实现指定 URL 与双视口 | 增加多步骤用户任务 |
-| Design Foundation 数据结构 | 已实现并在 Workbench 展示 | 自动扫描、审核和发布界面 |
+| Design Foundation 数据结构 | 由 CLI 读取和校验 | 自动扫描、审核和发布界面 |
 | Finding 与优先级 | 人工编写、结构化展示 | Diagnosis Skills 自动提出、人工确认 |
 | Codex Runner | 已实现隔离执行入口 | 用新案例完成真实端到端运行 |
 | Evaluator | 只有确定性结构检查 | 加入分维度 Review Skills 和证据覆盖 |

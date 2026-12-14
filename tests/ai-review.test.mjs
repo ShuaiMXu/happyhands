@@ -4,10 +4,10 @@ import {access,mkdtemp,mkdir,writeFile,readFile,rm,rename,realpath} from 'node:f
 import {join,dirname} from 'node:path';
 import {tmpdir} from 'node:os';
 import {createRun,confirmFinding,saveCapture,saveEvaluation,loadRun,saveOnboarding,saveDiagnosis,saveRunMemoryException,savePlan} from '../packages/harness-core/store.js';
-import {projectMemory} from '../packages/workbench/memory.js';
+import {projectMemory} from '../packages/harness-core/memory.js';
 import {diagnoseRun} from '../packages/harness-core/diagnosis.js';
 import {exportRun} from '../packages/harness-core/export.js';
-import {runAiVisualReview,visualReviewBatches} from '../packages/workbench/ai-review.js';
+import {runAiVisualReview,visualReviewBatches} from '../packages/harness-core/ai-review.js';
 const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aZ1sAAAAASUVORK5CYII=','base64');
 async function fixture(t,afterFields={}){const root=await mkdtemp(join(tmpdir(),'ai-review-'));t.after(()=>rm(root,{recursive:true,force:true}));const spec=JSON.parse(await readFile(new URL('../examples/happyclaw-site/experience.json',import.meta.url)));const run=await createRun({spec,url:'http://localhost',outputRoot:root,id:'review-test'});for(const phase of ['before','after']){if(phase==='after')await confirmFinding(run.directory,spec.findings[0].id,'supported','QA fixture scope');await mkdir(join(run.directory,phase));await writeFile(join(run.directory,phase,'desktop.png'),png);await saveCapture(run.directory,phase,{viewports:{desktop:{screenshot:`${phase}/desktop.png`,...(phase==='after'?afterFields:{})}}});}await saveEvaluation(run.directory,{status:'fixture'});const cwd=join(root,'reviewer');await mkdir(cwd);return {run,cwd};}
 const result={verdict:'needs-evidence',screenshotRefs:['before/desktop.png','after/desktop.png'],findings:[],rationale:'Images do not show a usable interface.',limitations:['Test fixture images only']};
@@ -240,7 +240,7 @@ test('regional sessions retain the task but have explicit local responsibility',
  }});assert.equal(regions,3);
 });
 test('scope originals join the final session via explicit evidence and verified source, never titles',async t=>{
- const {scopeReviewCaptures}=await import('../packages/workbench/ai-review.js');
+ const {scopeReviewCaptures}=await import('../packages/harness-core/ai-review.js');
  const entry=(phase,id,file='src/Task.jsx',verified=true)=>({phase,entry:{stateId:id,configurationId:'mobile',screenshot:`${phase}/${id}--mobile.png`,region:{verification:verified?'unique-visible-selector-and-shared-source-anchor':null,source:{file}}}});
  const frames=[entry('before','task'),entry('after','task'),entry('before','task-end'),entry('after','task-end'),entry('after','unverified','src/Task.jsx',false),entry('after','unrelated','src/Other.jsx')];
  const run={spec:{findings:[{id:'TASK',title:'Unrelated',evidenceIds:['E']}],evidence:[{id:'E',state:'task',observation:'Observed task'}]},manifest:{confirmation:{verdict:'supported',findingId:'TASK'},captures:{before:{states:frames.filter(item=>item.phase==='before').map(item=>item.entry)},after:{states:frames.filter(item=>item.phase==='after').map(item=>item.entry)}}}};
@@ -275,7 +275,7 @@ test('each regional session and the final session receive the original confirmed
 });
 
 test('regional task evidence union deduplicates without losing local states and rejects oversized scope',async()=>{
- const {regionalTaskCaptures}=await import('../packages/workbench/ai-review.js');
+ const {regionalTaskCaptures}=await import('../packages/harness-core/ai-review.js');
  const entry=index=>({stateId:`state${index}`,configurationId:'desktop',screenshot:`before/state${index}--desktop.png`});
  const before=Array.from({length:12},(_,index)=>entry(index)),batch={before,after:[]};
  const scope=Array.from({length:13},(_,index)=>({phase:'before',entry:entry(index+11)}));
@@ -284,7 +284,7 @@ test('regional task evidence union deduplicates without losing local states and 
 });
 
 test('explicit actions inside a verified scope include landing states only in the matching capture context',async()=>{
- const {scopeReviewCaptures}=await import('../packages/workbench/ai-review.js');
+ const {scopeReviewCaptures}=await import('../packages/harness-core/ai-review.js');
  const state=(id,options={})=>({stateId:id,configurationId:'mobile',start:{url:'http://localhost:4321/'},...options});
  const states=[state('open',{region:{selector:'#menu',verification:'unique-visible-selector-and-shared-source-anchor',source:{file:'src/Header.astro'}}}),state('land',{actions:[{type:'click',scope:'#menu',role:'link',name:'Go'}]}),state('different-route',{start:{url:'http://localhost:4321/other'},actions:[{type:'click',scope:'#menu'}]}),state('different-device',{configurationId:'desktop',actions:[{type:'click',scope:'#menu'}]}),state('unscoped',{actions:[{type:'click',role:'button',name:'menu'}]}),state('unknown-context',{start:undefined,actions:[{type:'click',scope:'#menu'}]})];
  const run={spec:{findings:[{id:'FIX',evidenceIds:['E']}],evidence:[{id:'E',state:'skill',observation:JSON.stringify({type:'skill-evidence',value:{state:'open'}})}]},manifest:{confirmation:{verdict:'supported',findingId:'FIX'},captures:Object.fromEntries(['before','after'].map(phase=>[phase,{states:states.map(item=>({...item,screenshot:`${phase}/${item.stateId}.png`}))}]))}};

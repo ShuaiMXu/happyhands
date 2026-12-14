@@ -2,7 +2,7 @@
 
 [简体中文](dsh.zh-CN.md)
 
-Use your existing DSH conversation to operate HappyHands from the terminal. The HappyHands workbench is optional. DSH coordinates the task; HappyHands retains the evidence, plan, isolated execution and review record.
+Use your existing DSH conversation to operate HappyHands from the terminal. DSH coordinates the task; HappyHands retains the evidence, plan, isolated execution and review record.
 
 ## Current support
 
@@ -32,7 +32,7 @@ The Harness spawns `git`, `node` and a browser on almost every command. A file s
 ## Start in the DSH desktop app
 
 1. Open a DSH session with access to your HappyHands checkout and target product. Preserve existing, uncommitted work. Supply a working preview and one user task, such as recovering from a failed form submission.
-2. Paste the request below. Inspect the actual CLI and project rules first. Reuse an existing HappyHands checkout; otherwise follow the [installation prerequisites](../README.md#get-started) and install dependencies. You need neither `pnpm workbench` nor a second copy of the Skill.
+2. Paste the request below. Inspect the actual CLI and project rules first. Reuse an existing HappyHands checkout; otherwise follow the [installation prerequisites](../README.md#run-from-source) and install dependencies. Use one copy of the Skill.
 3. Capture original evidence and review the finding and scope. An existing explicit repair instruction can supply the scope; a review request alone does not authorize unrelated edits.
 4. Use `--agent self` in the Harness worktree, or name another adapter, preview that worktree, recapture matching states and dimensions, run applicable checks, and obtain independent review. Keep the final human accept/reject decision explicit.
 

@@ -10,7 +10,6 @@ import {fileURLToPath} from 'node:url';
 import sample from '../examples/happyclaw-site/experience.json' with {type:'json'};
 import {createRun,loadRun} from '../packages/harness-core/store.js';
 import {CURRENT_EXPERIENCE_POLICY,EXPERIENCE_POLICY} from '../packages/harness-core/experience-contract.js';
-import {createWorkbench} from '../packages/workbench/service.js';
 
 const exec=promisify(execFile),cli=fileURLToPath(new URL('../scripts/harness.mjs',import.meta.url));
 async function fixture(t) {
@@ -44,9 +43,7 @@ test('new public visual init is current while bootstrap and technical start keep
  const config=join(f.root,'source.json');await writeFile(config,JSON.stringify({version:'0.1',spec:f.spec,repo:f.repo,mode:'review',evidencePolicy:{kind:'node-syntax',file:'feature.mjs'}}));
  const source=await loadRun((await f.invoke('start','--config',config,'--out',out)).stdout.trim());
  assert.equal(source.manifest.experiencePolicy,undefined);assert.equal(source.manifest.evidencePolicy.kind,'node-syntax');assert.equal(source.manifest.url,null);
- const service=createWorkbench(f.root);t.after(()=>service.close());
- await assert.rejects(service.onboard({configPath:config}),/Technical evidence uses start, then verify/);
- assert.deepEqual(await service.jobs.list(),[]);
+ await assert.rejects(f.invoke('onboard','--config',config,'--out',out),/Technical evidence uses start, then verify/);
 });
 
 test('loading stored legacy and v1 runs never upgrades their policy or ledger',async t=>{

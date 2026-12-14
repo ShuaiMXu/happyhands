@@ -1,6 +1,6 @@
 # Public source distribution
 
-This is a source-only Alpha distribution of the local HappyHands workbench and Harness. Original HappyHands code is available under the root MIT license. Complete upstream skills, copyright notices and pinned source inventories are preserved; third-party components and dependencies retain their own terms. In particular, a repository-level MIT license does not grant a production license for tldraw.
+This is a source-only Alpha distribution of the local HappyHands Harness. Original HappyHands code is available under the root MIT license. Complete upstream skills, copyright notices and pinned source inventories are preserved; third-party components and dependencies retain their own terms.
 
 Project-specific private cases, historical screenshots, local run records and previous Git history are not included. This distribution must be published from a new Git root, not by changing the original private repository’s visibility or pushing its branches/tags. Keep the original private repository and its historical issues, pull requests, releases, Actions logs and artifacts private.
 

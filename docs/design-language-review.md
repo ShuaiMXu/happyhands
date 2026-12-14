@@ -4,7 +4,7 @@
 
 ## 与现有流程连接
 
-1. Workbench 接入项目并采集页面后，自动运行 visual-hierarchy-reviewer，记录结构信号及 reviewBrief（关键任务、设计基础、批准记录和统一 rubric）。只有 DOM 时仍是 needs-evidence。
+1. 采集页面后，运行 visual-hierarchy-reviewer，记录结构信号及 reviewBrief（关键任务、设计基础、批准记录和统一 rubric）。只有 DOM 时仍是 needs-evidence。
 2. 看过截图的审查者沿现有 visual-hierarchy-reviewer attestation 提交结论；候选问题进入原有诊断、用户确认、计划与执行流程。此版本没有新增自动基线模型调用。
 3. 修改后重新采集，独立 AI QA 读取同一 rubric，以及该 run 的任务、设计基础和批准记录，检查目标是否实现、有无视觉回退。它不会因既有且范围外的审美机会而否决一个局部修复。
 4. 用户继续通过既有判断入口接受或要求调整。规则不会自行修改项目，也不会跳过确认。

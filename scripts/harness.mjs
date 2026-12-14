@@ -5,8 +5,6 @@ import {evidenceLevel} from '../packages/harness-core/evidence-policy.js';
 import {runManagedVerification,runVerificationChecks} from '../packages/harness-core/run-verification.js';
 import {withdrawJudgment} from '../packages/harness-core/store.js';
 import {saveRunMemoryException} from '../packages/harness-core/store.js';
-import { request as httpRequest } from 'node:http';
-import { request as httpsRequest } from 'node:https';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { resolve, join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -132,41 +130,13 @@ async function cliWorkflowState(run) {
   }
 }
 
-// Optional workbench deep link. It is off by default and always goes to stderr:
-// it used to print on stdout ahead of the JSON, so `next` and `status` could not
-// be parsed by a caller that only reads stdout. Set HAPPYHANDS_WORKBENCH_LINK=1
-// to get the link back, for a terminal where the canvas is actually running.
-const SITE_URL = process.env.PD_SITE_URL || 'http://127.0.0.1:4190';
-async function printWorkbenchLink(runId, stage) {
-  if(process.env.PD_HARNESS_HEADLESS==='1'||process.env.HAPPYHANDS_WORKBENCH_LINK!=='1')return;
-  const url = `${SITE_URL}/apps/designer/?case=run:${runId}&view=canvas${stage ? `#stage=${stage}` : ''}`;
-  let alive = false;
-  try {
-    alive = await new Promise(resolveReady => {
-      const parsed = new URL(SITE_URL);
-      const request = (parsed.protocol === 'https:' ? httpsRequest : httpRequest)(parsed, {method:'HEAD',timeout:500}, response => { response.resume(); resolveReady(response.statusCode >= 200 && response.statusCode < 400); });
-      request.on('timeout', () => {request.destroy();resolveReady(false);});
-      request.on('error', () => resolveReady(false));
-      request.end();
-    });
-  } catch { /* not running */ }
-  const prefix = '  画布 → ';
-  if (process.stderr.isTTY && process.env.TERM !== 'dumb') {
-    process.stderr.write(`\x1b]8;;${url}\x07${prefix}${url}\x1b]8;;\x07\n`);
-  } else {
-    process.stderr.write(`${prefix}${url}\n`);
-  }
-  if (!alive) {
-    process.stderr.write(`  未启动 → 在 HappyHands 工程目录运行 npm run workbench\n`);
-  }
-}
-
 async function main() {
   const [requestedCommand, ...rest] = process.argv.slice(2);
   const command = ['--help', '-h'].includes(requestedCommand) ? 'help' : requestedCommand;
   if (!command || command === 'help') {
     process.stdout.write(`HappyHands Harness v1.0.0 (workflow schema 0.1)
 
+pnpm harness quickstart --repo DIRECTORY --url URL --task TEXT [--request TEXT] [--name TEXT] [--out DIRECTORY] [--browser chrome|msedge]
 pnpm harness init --spec FILE [--url URL] [--mode review|bootstrap] [--out DIRECTORY]
 pnpm harness start --config FILE [--out DIRECTORY]
 pnpm harness continue --run DIRECTORY --config FILE --reason TEXT [--out DIRECTORY]
@@ -467,7 +437,6 @@ finding, and evaluate reports deterministic render checks without claiming an im
   if (command === 'status') {
     const run = await loadRun(directory);
     const state = await cliWorkflowState(run);
-    await printWorkbenchLink(run.manifest.id, state.stage);
     process.stdout.write(JSON.stringify({ ...run.manifest, workflow: state }, null, 2) + '\n');
   } else if (command === 'report') {
     const { buildRunReport } = await import('../packages/harness-core/report.js');
@@ -483,7 +452,6 @@ finding, and evaluate reports deterministic render checks without claiming an im
       const {diagnosisHash,unassessed,selected} = await readRepairCandidates(run, id,{allowUnassessed:true});
       authorizedFinding = {id, diagnosisHash,assessmentRequired:unassessed.length>0,evidenceId:selected[0].evidenceRefs[0]};
     }
-    await printWorkbenchLink(manifest.id, state.stage);
     const { nextCliCommand } = await import('../packages/harness-core/next-command.js');
     const { hasPendingSelfExecution } = await import('../packages/harness-core/runner.js');
     const pendingSelf = state.stage === 'needs-execution' && await hasPendingSelfExecution(directory);
@@ -582,13 +550,11 @@ finding, and evaluate reports deterministic render checks without claiming an im
     process.stdout.write(`Saved ${phase} ${options.plan ? 'task-state' : 'desktop/mobile'} captures in ${directory}\n`);
   } else if (command === 'confirm') {
     await confirmFinding(directory, required(options, 'finding'), required(options, 'verdict'), required(options, 'note'));
-    await printWorkbenchLink((await loadRun(directory)).manifest.id);
     process.stdout.write(`Recorded finding confirmation in ${directory}\n`);
   } else if (command === 'plan') {
     const run = await loadRun(directory);
     const bootstrap = run.manifest.mode === 'bootstrap';
     await savePlan(directory, bootstrap ? null : required(options, 'finding'));
-    await printWorkbenchLink((await loadRun(directory)).manifest.id);
     process.stdout.write(`Saved ${bootstrap ? 'first-render' : 'scoped'} brief in ${directory}\n`);
   } else if (command === 'execute') {
     const execution = await executeWithAgent({
@@ -602,7 +568,6 @@ finding, and evaluate reports deterministic render checks without claiming an im
       process.stdout.write(JSON.stringify(execution, null, 2) + '\n');
       return;
     }
-    await printWorkbenchLink(execution.branch.replace(/^pd\//, ""));
     process.stdout.write(JSON.stringify(execution, null, 2) + '\n');
     if (executionBlock({ execution })) process.exitCode = 1;
   } else if (command === 'execute-finish') {
@@ -619,7 +584,6 @@ finding, and evaluate reports deterministic render checks without claiming an im
       ? evaluateFirstRender(run.manifest.captures.after)
       : evaluateCaptures(run.manifest.captures.before, run.manifest.captures.after);
     await saveEvaluation(directory, evaluation);
-    await printWorkbenchLink((await loadRun(directory)).manifest.id);
     process.stdout.write(JSON.stringify(evaluation, null, 2) + '\n');
   } else if (command === 'check') {
     if (options.fast !== undefined && !['true', 'false'].includes(options.fast)) throw Error('--fast must be true or false.');
@@ -683,7 +647,6 @@ finding, and evaluate reports deterministic render checks without claiming an im
     console.log('Judgment withdrawn. Original decision and evidence retained; start a new run to reassess.');
   } else if (command === 'judge') {
     await saveJudgment(directory, required(options, 'decision'), options.reason ?? '');
-    await printWorkbenchLink((await loadRun(directory)).manifest.id);
     process.stdout.write(`Saved judgment in ${directory}\n`);
   } else {
     throw new Error(`Unknown command: ${command}`);

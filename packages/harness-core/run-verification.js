@@ -29,7 +29,7 @@ export async function runManagedVerification({directory,repo,signal}) {
 }
 
 // Commands come from the connected project. An explicit CLI replay may own
-// the preview while workbench and manual callers retain their existing server.
+// the preview while manual callers retain their existing server.
 export async function runVerificationChecks({directory,repo,url,checks,signal,execute=runLocal,inspect=inspectRepository,scan=sourceFiles,fingerprint=verificationPreviewFingerprint,fingerprintSource=repositoryFingerprint,managedConfig}) {
   validateVerificationChecks(checks);if(!checks?.length)return null;
   const run=await loadRun(directory),binding=await verificationBinding(directory,run.manifest);

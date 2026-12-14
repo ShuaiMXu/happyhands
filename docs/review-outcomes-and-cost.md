@@ -45,6 +45,6 @@ Export adds a sanitized cost summary plus per-review outcome display copies. Rep
 
 ## Remaining boundaries
 
-External adapter image-delivery preflight, external/diagnostic/coding-agent usage adapters and graphical budget controls are not implemented here. Native workbench API uses the same ledger/policy, but same-run recovery is opt-in via the explicit-model CLI/programmatic identity, not an automatic UI feature. Remote CI, real model cost benchmarks, actual design improvement, Windows runtime identity and human comparison remain unverified. D requires authorized real cases and real people; synthetic protocol tests do not establish those outcomes.
+External adapter image-delivery preflight, external/diagnostic/coding-agent usage adapters and graphical budget controls are not implemented here. Same-run recovery is opt-in via the explicit-model CLI/programmatic identity. Remote CI, real model cost benchmarks, actual design improvement, Windows runtime identity and human comparison remain unverified. D requires authorized real cases and real people; synthetic protocol tests do not establish those outcomes.
 
 Review fix: batch-key@3 normalizes generated prompt paths before JSON encoding, preserving all structured source/task bytes. This fixes Windows separators and avoids false reuse when task text contains a session path. Earlier raw batches remain retained but are not silently promoted to the new key contract.

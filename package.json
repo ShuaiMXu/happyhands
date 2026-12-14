@@ -8,43 +8,27 @@
     "node": ">=22.15.0"
   },
   "scripts": {
-    "dev": "vite --host 127.0.0.1",
-    "build": "node scripts/verify-design-contract.mjs && vite build",
+    "build": "node scripts/verify-design-contract.mjs && node scripts/build-lite.mjs",
     "design:check": "node scripts/verify-design-contract.mjs",
-    "preview": "vite preview --host 127.0.0.1",
     "harness": "node scripts/harness.mjs",
     "test": "node --run test:unit",
     "test:unit": "node --import ./tests/helpers/isolated-git.mjs --test --test-concurrency=4 tests/*.test.mjs",
     "test:browser": "node --test --test-concurrency=1 tests/*-browser.mjs",
+    "test:whole-page:browser": "node tests/whole-page-browser.mjs",
+    "test:tools:browser": "node tests/tools-browser.mjs",
     "regression": "node scripts/regression.mjs",
     "expertise": "node scripts/expertise-release.mjs",
-    "workbench": "vite --host 127.0.0.1 --port 4190 --open /apps/designer/",
-    "test:whole-page:browser": "node tests/whole-page-browser.mjs",
-    "test:review-actions:browser": "node tests/review-actions-browser.mjs",
-    "test:tools:browser": "node tests/tools-browser.mjs",
-    "test:components:browser": "node tests/workbench-components-browser.mjs",
     "lite:build": "node scripts/build-lite.mjs"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "1.8.0",
     "@modelcontextprotocol/sdk": "1.32.2",
-    "@radix-ui/react-checkbox": "1.4.1",
-    "@radix-ui/react-dialog": "1.3.1",
-    "@radix-ui/react-select": "2.4.1",
-    "@tiptap/pm": "3.31.3",
-    "@tldraw/assets": "5.1.1",
     "ajv": "8.20.0",
     "axe-core": "4.13.0",
     "playwright-core": "1.63.0",
     "pngjs": "7.0.0",
     "postcss": "8.5.29",
-    "react": "19.2.1",
-    "react-dom": "19.2.1",
-    "tldraw": "5.1.1",
     "typescript": "6.0.3"
-  },
-  "devDependencies": {
-    "vite": "8.3.5"
   },
   "license": "MIT"
 }

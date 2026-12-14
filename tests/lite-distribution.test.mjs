@@ -25,7 +25,12 @@ test('portable bundle works from a different project and contains complete metho
  assert.ok(harnessGuide.includes(`/blob/${manifest.sourceRevision}/docs/architecture.md`),'references excluded from the bundle must resolve to its source revision');
  assert.ok(harnessGuide.includes('](lightweight.md)'),'included guides remain usable offline');
  assert.ok(!manifest.files.some(row=>row.path.startsWith('apps/')||row.path.startsWith('public/')||row.path.includes('node_modules/')));
- assert.ok(!pkg.dependencies.react&&!pkg.dependencies.tldraw&&!pkg.dependencies.vite);
+ const source=JSON.parse(await readFile(join(repo,'package.json')));
+ assert.deepEqual(source.dependencies,pkg.dependencies,'checkout and portable CLI must use the same runtime dependencies');
+ assert.ok(!manifest.files.some(row=>row.path.startsWith('packages/review-tools/')));
+ for(const name of Object.keys({...source.dependencies,...source.devDependencies})){
+  assert.doesNotMatch(name,/^(?:react(?:-dom)?|vite|tldraw)$|^@(?:tldraw|radix-ui|tiptap)\//);
+ }
  const packed=JSON.parse((await exec(process.platform==='win32'?'npm.cmd':'npm',['pack',f.output,'--pack-destination',f.root,'--json'],{shell:process.platform==='win32'})).stdout)[0];
  const paths=new Set(packed.files.map(file=>file.path));assert.ok(manifest.files.every(file=>paths.has(file.path)),'npm must preserve every file the runtime declares');
  assert.ok(paths.has('skills/review-video/scripts/video-review.mjs'),'the actual npm archive must retain the video helper');

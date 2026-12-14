@@ -95,7 +95,7 @@ test('a colour the audit cannot measure is named rather than guessed', () => {
   const foundation = {
     ...before,
     tokens: [
-      token('--ff-color-danger-text', 'Existing red used by the workbench'),
+      token('--ff-color-danger-text', 'Existing red used by the product'),
       token('--ff-color-danger-surface', '#FCEBEC'),
       token('--ff-color-info-text', '#11223344'),
       token('--ff-color-info-surface', '#FFFFFF')

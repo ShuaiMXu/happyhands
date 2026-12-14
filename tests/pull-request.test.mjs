@@ -4,7 +4,7 @@ import {mkdtemp,mkdir,writeFile,readFile,rm} from 'node:fs/promises';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {createRun,loadRun,savePullRequest,withdrawJudgment} from '../packages/harness-core/store.js';
-import {createReviewedPullRequest,verifyPublication} from '../packages/workbench/pull-request.js';
+import {createReviewedPullRequest,verifyPublication} from '../packages/review-tools/pull-request.js';
 const spec=JSON.parse(await readFile(new URL('../examples/happyclaw-site/experience.json',import.meta.url),'utf8'));
 async function fixture(t,{accepted=true,existing=false,remote='https://github.com/example/app.git'}={}){
  const root=await mkdtemp(join(tmpdir(),'publication-'));t.after(()=>rm(root,{recursive:true,force:true}));

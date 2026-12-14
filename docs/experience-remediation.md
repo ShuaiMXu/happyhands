@@ -19,7 +19,7 @@ Add an explicit, reviewed configuration to the existing project JSON:
 }
 ```
 
-Use `profile: "project"` for a target that does not adopt HappyHands's house style. Both profiles cover user task, layout/grid, shared components/states, icons and motion. `happyhands` additionally covers the 19 original AI slop checks and the later adjacency, disclosure, reuse, radius and nested-shell rules (29 checks in total). Configuration is an operator declaration, not a model's claim of ownership. The workbench's existing project config path uses this same option. No new approval dialog is added.
+Use `profile: "project"` for a target that does not adopt HappyHands's house style. Both profiles cover user task, layout/grid, shared components/states, icons and motion. `happyhands` additionally covers the 19 original AI slop checks and the later adjacency, disclosure, reuse, radius and nested-shell rules (29 checks in total). Configuration is an operator declaration, not a model's claim of ownership.
 
 This is explicitly enabled per project. Existing configurations and historical runs do not silently acquire new gates. Start a new run to enable it. The active plan binds its contract and adopted profile: editing the profile or deleting required artifacts without replanning fails verification. Explicit replanning before execution stages a new contract; after execution starts, use a new run to change scope or rules. No maturity label was rewritten to claim unproven operational quality.
 

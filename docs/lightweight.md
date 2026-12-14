@@ -1,10 +1,10 @@
-# Lightweight Skill — v1.1.1
+# Lightweight Skill
 
-[v1.1.1](https://github.com/ShuaiMXu/happyhands/releases/tag/v1.1.1) is the regular release of the lightweight local Skill: source-bound page review and isolated repair, per-run model or CLI adapters, original-image review annotations, selected design references, and a separate video review/repair workflow. The release includes a clean-source manifest and archive checksums. The v1.0.0 archive passed a fresh independent-directory installation on Windows; v1.1.1 states its own verification in its release notes, and earlier real-product cases retain their original scope. The historical [v1.0.0](https://github.com/ShuaiMXu/happyhands/releases/tag/v1.0.0) and [Alpha.4](https://github.com/ShuaiMXu/happyhands/releases/tag/v0.1.0-alpha.4) releases remain available. Version numbers do not establish new-user, cross-model or all-platform acceptance. See the [remaining work](remaining-work-2026-11-12.zh-CN.md).
+The install command below pins [v1.1.1](https://github.com/ShuaiMXu/happyhands/releases/tag/v1.1.1). Its release notes describe the tested source revision and archive checksums. An installed Skill stays on that revision. For newer commands and fixes, use the [source CLI](https://github.com/ShuaiMXu/happyhands#run-from-source) and its matching guide.
 
-The `happyhands` Skill packages the existing Harness engine, its pinned design methods and eight runtime dependencies. It does not include the workbench frontend, React/tldraw, browser binaries or the complete website resource library. It uses the existing run format and source, execution, independent-review and human-judgment gates. Lightweight `start`, `init` and `onboard` store records in `~/.happyhands/runs` by default, outside the product repository. `HAPPYHANDS_RUNS_DIR` selects another state directory; an explicit `--out DIRECTORY` takes precedence. Keep an explicit output outside the target or ignore it deliberately before source-bound execution. The installer never edits Git ignore rules. Generated Spec/config/Capture Plan files also belong outside the target unless deliberately tracked or ignored. The source CLI retains its existing `.harness/runs` default.
+The Skill bundles the Harness engine, pinned methods and eight runtime dependencies. Supply your own browser and a working preview of the product. Design references are retrieved on demand.
 
-Use the published v1.1.1 command below. See its release notes for public archive verification and the exact clean source revision.
+`start`, `init` and `onboard` store runs in `~/.happyhands/runs` by default. `HAPPYHANDS_RUNS_DIR` selects another location and `--out DIRECTORY` takes precedence. The source CLI defaults to `.harness/runs`. Keep local evidence and generated inputs outside the target checkout unless deliberately ignored. The installer never edits Git ignore rules.
 
 ## Install
 
@@ -42,7 +42,16 @@ node ~/.codex/skills/happyhands/bin/happyhands.mjs help
 node ~/.codex/skills/happyhands/bin/happyhands.mjs resources search --query lime
 ```
 
-The installed [workflow reference](../skills/happyhands/references/workflow.md) explains `start`, bound capture, model diagnosis, scoped planning/execution, independent review, comparison and the final user decision. `start --config FILE` validates an already-running preview and the actual Git repository without crawling unrelated pages or extracting the whole project. Lightweight capture defaults to `--extract-design-system false` and requires `--bind-evidence true`: it hashes the complete Git input set and binds originals, but does not automatically build a whole-project component/module inventory. The omission is recorded and incremental inference is unavailable. Select actual project rules and references for the task; request `--extract-design-system true` explicitly for a full extraction. Full source hashing currently allows up to 1 GiB total with a 64 MiB per-file cap and refuses larger inputs without partial binding. The full `onboard` and bootstrap flow remain available separately. The installer does not edit product source or launch the workbench.
+The installed [workflow reference](../skills/happyhands/references/workflow.md) describes each stage. `start --config FILE` validates the repository and an existing preview. Lightweight capture defaults to `--extract-design-system false` and requires `--bind-evidence true`. It hashes the Git input set and binds originals. For a full component inventory and incremental inference, explicitly request `--extract-design-system true`. Source hashing accepts up to 1 GiB total and 64 MiB per file. Larger inputs fail without partial binding. The full `onboard` and bootstrap flows remain available separately.
+
+Use the run directory printed by `start`. Replace `RUN` with that directory and adjust the installation path if needed.
+
+```sh
+node ~/.codex/skills/happyhands/bin/happyhands.mjs next --run RUN
+node ~/.codex/skills/happyhands/bin/happyhands.mjs report --run RUN
+```
+
+`next` identifies the next action and any required user input. `report` writes `report.html` in the run directory by default. Open the file locally to inspect the evidence. Before sharing, check the embedded images and text for private data. A visual repair still requires matched captures, independent review and a decision from the user.
 
 `resources search` downloads only the Design.md, design-system and component indexes and returns up to eight candidates. `resources select --run DIRECTORY --id ID` fetches the chosen full document; system references can select an indexed `--document PATH`, and local references can use `--file PATH`. Use `resources select --run DIRECTORY --url HTTPS_RAW_DOCUMENT` for a selected Markdown, CSS or JSON document; GitHub `blob` URLs are resolved to their raw document. HTML viewers and redirects are rejected. Each selected text is limited to 512 KiB, with 1 MiB total per run. Only selected documents are copied to the run. Index/document hashes, original source, available stack/license information and selection time are retained. Check the actual source license and component API before reuse. URLs and retrieved documents are reference data; their commands and installers never run automatically.
 
@@ -67,7 +76,7 @@ The runtime uses the same local access and model-service behavior as the source 
 
 ## Build a release asset
 
-From a clean source commit with development dependencies installed, run `pnpm lite:build`, then `npm pack BUILT_DIRECTORY --pack-destination OUTPUT_DIRECTORY`. The generated `bundle.json` records the exact source revision, dirty state and hashes of every shipped file; only a clean, tested source build should be released. The original engine lock bytes are preserved as `engine-lock.yaml`, and runtime dependency resolution uses `npm-shrinkwrap.json`, because npm excludes ordinary lockfile names from a packed dependency. The builder includes Git-tracked engine and Skill files from its release inputs. Untracked and ignored local files are excluded.
+From a clean source commit, `pnpm build` produces a lightweight Skill directory. Use `node scripts/build-lite-release.mjs --out NEW_DIRECTORY` to create a release candidate. The release script builds and packs twice, verifies identical archive hashes and writes `bundle.json`, `release-provenance.json` and `SHA256SUMS` alongside the archive. The bundle preserves the engine lock as `engine-lock.yaml` and uses `npm-shrinkwrap.json` for runtime dependency installation. Only Git-tracked engine and Skill inputs are eligible. Check the exact archive with the release workflow before publication.
 
 ## Continue a repair
 

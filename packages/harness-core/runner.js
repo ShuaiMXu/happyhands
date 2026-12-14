@@ -290,8 +290,7 @@ async function recordExecution({ run, root, worktree, branch, baseCommit, before
   if(method){await checkedGit(['reset','--',RESULT_FILE],{cwd:worktree});status=await checkedGit(['status','--porcelain'],{cwd:worktree});}
   const diffStat = await checkedGit(['diff', '--stat', baseCommit], { cwd: worktree });
   // The full patch is immutable evidence: written once at execution time,
-  // exported alongside the rest of the ledger. The workbench's code-diff
-  // view reads it; old runs without it degrade to the changed-file list.
+  // exported alongside the rest of the ledger.
   const patch = await checkedGit(['diff', baseCommit], { cwd: worktree, rawOutput: true });
   await writeFile(join(run.directory, 'diff.patch'), patch, 'utf8');
   const execution = {

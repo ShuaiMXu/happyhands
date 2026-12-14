@@ -5,8 +5,8 @@ import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {createRun,saveCapture,confirmFinding,saveEvaluation,loadRun,saveOnboarding} from '../packages/harness-core/store.js';
 import {verificationBinding,saveVerificationEvidence,readVerificationEvidence,validateVerificationChecks,verificationHash} from '../packages/harness-core/verification.js';
-import {runVerificationChecks} from '../packages/workbench/verification.js';
-import {runAiVisualReview} from '../packages/workbench/ai-review.js';
+import {runVerificationChecks} from '../packages/harness-core/run-verification.js';
+import {runAiVisualReview} from '../packages/harness-core/ai-review.js';
 import {exportRun} from '../packages/harness-core/export.js';
 import {visualReviewFor} from '../packages/harness-core/workflow.js';
 import {snapshotHash} from '../packages/skill-core/design-system.js';
@@ -145,14 +145,13 @@ test('specialist context receives the bound state identity, viewport and observe
   assert.deepEqual(observed.states,[{stateId:'menu',configurationId:'mobile',width:1,height:1,start:{url:'http://localhost/menu'},finalUrl:'http://localhost/menu',appearance:{theme:'dark'},actions:[]}]);
   assert.equal(Object.hasOwn(observed.states[0],'dom'),false);
 });
-test('exported follow-up remains readable and a later evidence revision removes stale pass from UI',async t=>{
-  const {exportedReviewState}=await import('../apps/designer/cowart/review-state.js');
+test('exported follow-up remains readable and a later evidence revision removes stale pass from the current review',async t=>{
   const {run,root,binding}=await fixture(t);await saveVerificationEvidence(run.directory,{binding,records:[record()]});await review(run,root,model());
   const output=await exportRun({directory:run.directory,outputRoot:join(root,'public')});
   const manifest=JSON.parse(await readFile(join(output.directory,'run.json'))),item=manifest.visualReviews[0],document=JSON.parse(await readFile(join(output.directory,item.path)));
-  assert.equal(exportedReviewState({manifest,reviews:[{...item,document}]}).reviews.length,1);
+  assert.equal(visualReviewFor(manifest,'visual-qa-evaluator').verdict,document.verdict);
   await saveVerificationEvidence(run.directory,{binding,records:[record()]});const changed=(await loadRun(run.directory)).manifest;
-  assert.equal(exportedReviewState({manifest:changed,reviews:[{...item,document}]}).reviews.length,0);
+  assert.ok(!visualReviewFor(changed,'visual-qa-evaluator'));
 });
 test('CLI help exposes verification without breaking its executable entry point',async()=>{
   const {execFile}=await import('node:child_process'),{promisify}=await import('node:util');
@@ -179,12 +178,6 @@ test('CLI attest accepts verified specialist records and originals through autho
   await promisify(execFile)(process.execPath,['scripts/harness.mjs','attest','--run',run.directory,'--input',file]);
   assert.equal((await loadRun(run.directory)).manifest.visualReviews[0].verificationDigest,review.verificationDigest);
 });
-test('workbench attest uses the same hydrated evidence validation',async t=>{
-  const {run,root,review}=await attestationFixture(t),{createWorkbench}=await import('../packages/workbench/service.js'),service=createWorkbench(root);t.after(()=>service.close());
-  const job=await service.action({runId:run.manifest.id,action:'attest',review});let result;
-  for(let i=0;i<100;i++){result=await service.jobs.get(job.id);if(!['queued','running'].includes(result.status))break;await new Promise(r=>setTimeout(r,25));}
-  assert.equal(result.status,'succeeded',result.error);assert.equal((await loadRun(run.directory)).manifest.visualReviews[0].verificationDigest,review.verificationDigest);
-});
 test('complete repository fingerprint catches JSON, MJS and binary changes while dirty remains true',async t=>{
   const {repositoryFingerprint}=await import('../packages/harness-core/repository-fingerprint.js');
   const {execFile}=await import('node:child_process'),{promisify}=await import('node:util'),execute=promisify(execFile);
@@ -198,7 +191,7 @@ test('complete repository fingerprint catches JSON, MJS and binary changes while
   }
 });
 test('missing normal specialist results expose managed retry without losing the old verdict',async t=>{
-  const {workflowState}=await import('../packages/harness-core/workflow.js'),{reviewPrimaryAction}=await import('../packages/harness-core/primary-action.js');
+  const {workflowState}=await import('../packages/harness-core/workflow.js'),{nextCliCommand}=await import('../packages/harness-core/next-command.js');
   const {run,root,binding}=await fixture(t);await saveOnboarding(run.directory,{config:{verificationChecks:[check]}});
   const first=(await loadRun(run.directory)).manifest;
   first.diagnosis={findingCount:1};first.plan={};
@@ -207,7 +200,7 @@ test('missing normal specialist results expose managed retry without losing the 
   const manifest=(await loadRun(run.directory)).manifest;
   // Earlier workflow stages are satisfied by a real diagnosis in production.
   manifest.diagnosis={findingCount:1};manifest.plan={};
-  assert.equal(workflowState(manifest).stage,'needs-specialist-verification');assert.equal(reviewPrimaryAction(manifest).kind,'ai-review');
+  assert.equal(workflowState(manifest).stage,'needs-specialist-verification');assert.equal(nextCliCommand(workflowState(manifest),manifest,run.directory).steps[0].argv[0],'verify');
   assert.equal(manifest.visualReviews[0].verdict,'needs-evidence');
 });
 test('changing a captured original invalidates specialist binding before another review',async t=>{
@@ -235,14 +228,14 @@ test('capture-time prerequisites cannot be synthesized retrospectively for legac
     const legacy=structuredClone(manifest);delete legacy.captures[phase][field];await assert.rejects(verificationBinding(run.directory,legacy),/fingerprint|capture-time/);
   }
 });
-test('corrupted evidence hides the current pass and prevents human acceptance',async t=>{
+test('corrupted evidence blocks export and human acceptance after a passing review',async t=>{
   const {run,root,binding}=await fixture(t);await saveVerificationEvidence(run.directory,{binding,records:[record()]});await review(run,root,model());
   const manifest=(await loadRun(run.directory)).manifest,bundle=await readVerificationEvidence(run.directory,manifest);await writeFile(join(run.directory,bundle.records[0].path),'{}');
   const {saveJudgment}=await import('../packages/harness-core/store.js');await assert.rejects(saveJudgment(run.directory,'accept','Fixture attempted acceptance'),/changed/);
-  const {createWorkbench}=await import('../packages/workbench/service.js'),service=createWorkbench(root);t.after(()=>service.close());const state=await service.state(run.manifest.id);
-  assert.equal(state.workflow.stage,'verification-invalid');assert.equal(state.reviews.length,0);assert.match(state.verificationError,/changed/);assert.equal((await loadRun(run.directory)).manifest.judgment,null);
+  await assert.rejects(exportRun({directory:run.directory,outputRoot:join(root,'corrupted-export')}),/changed/);
+  assert.equal((await loadRun(run.directory)).manifest.judgment,null);
 });
-test('shared CLI/workbench capture boundary records both original hashes and preview binding only when requested',async t=>{
+test('CLI capture boundary records both original hashes and preview binding only when requested',async t=>{
   const {captureWithDesignSystem}=await import('../packages/harness-core/design-system.js');
   const {execFile}=await import('node:child_process'),{promisify}=await import('node:util'),execute=promisify(execFile);
   const root=await mkdtemp(join(tmpdir(),'bound-capture-'));t.after(()=>rm(root,{recursive:true,force:true}));const repo=join(root,'source');await mkdir(repo);await writeFile(join(repo,'index.html'),'<main>fixture</main>');

@@ -20,8 +20,7 @@ function assertDiagnosisOpen(run) {
   }
 }
 
-// Both interfaces share the stage and ledger rules. The installed Skill uses
-// recorded results, while a connected workbench can request project analysis.
+// Recorded results and fresh project analysis share the same ledger rules.
 export async function diagnoseProduct(directory, {
   strategy = 'recorded',
   repo,

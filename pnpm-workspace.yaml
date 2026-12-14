@@ -1,10 +1,4 @@
 packages:
-  - apps/*
   - packages/*
 overrides:
   fast-uri: 3.1.9
-allowBuilds:
-  core-js: false
-  esbuild: true
-minimumReleaseAgeExclude:
-  - vite@8.3.5

@@ -27,7 +27,7 @@ Return structured evidence, findings, proposed updates and limitations. Use `nee
 
 ## Design language continuity
 
-Read [the shared design-language rubric](../visual-hierarchy-reviewer/rubric.json). Apply it to the confirmed change and introduced regressions, preserving supplied brand choices. Put the visible element, task/brand conflict and minimal remedy in each finding's observation. Existing out-of-scope opportunities belong in limitations, not automatic failure of a narrow fix. The Workbench's independent AI review receives this same versioned rubric and foundation context.
+Read [the shared design-language rubric](../visual-hierarchy-reviewer/rubric.json). Apply it to the confirmed change and introduced regressions, preserving supplied brand choices. Put the visible element, task/brand conflict and minimal remedy in each finding's observation. Existing out-of-scope opportunities belong in limitations, not automatic failure of a narrow fix. Independent AI review receives this same versioned rubric and foundation context.
 
 
 ## Execution contract

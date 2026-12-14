@@ -4,7 +4,7 @@
 // the operator selected. The Codex invocation keeps its native argument shape.
 //
 // Select the model CLI with `--agent ID` on model-diagnose/model-review, or with
-// HAPPYHANDS_MODEL_AGENT for the workbench. Further CLIs are declared in a JSON
+// HAPPYHANDS_MODEL_AGENT as the default. Further CLIs are declared in a JSON
 // file (see loadCustomAgents in agents.js) without code changes.
 
 import {readFile, writeFile} from 'node:fs/promises';

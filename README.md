@@ -20,11 +20,7 @@
   <a href="#install">Install</a> · <a href="#how-it-works">How it works</a> · <a href="#use-your-coding-agent">Your agent</a> · <a href="#scope-and-limits">Limits</a> · <a href="https://happyhands.cc">Website</a> · <a href="README.zh-CN.md">简体中文</a>
 </p>
 
-HappyHands is a local Harness that gives a coding agent a design-review loop it can be held to. It drives your existing Chrome or Edge against a real preview, captures the states a user task passes through, and reports problems that have a reproducible observation behind them — then makes the repair in an isolated Git worktree and asks a separate reviewer to judge the before/after evidence. You drive it from the CLI, or from the optional local workbench.
-
-https://github.com/user-attachments/assets/19607c8f-3fb4-4db5-826e-ff664980dbce
-
-<sub>37-second demo: capture → diagnose → isolated repair → independent review → your decision.</sub>
+HappyHands is a local CLI and Skill for coding agents. Give it a working preview and one user task. It captures the relevant states in Chrome or Edge, checks potential issues against the evidence and writes a report you can open in a browser. If you authorize a repair, the agent edits an isolated Git worktree and a separate reviewer compares the results. You decide whether to accept the change.
 
 ## Install
 
@@ -40,17 +36,15 @@ You also need Git, an installed Chrome or Edge, and model access for the screens
 
 ## How it works
 
-1. **Inspect.** Connect the repository and preview, agree the capture scope, then read desktop and phone screenshots with their findings. Change device, version or interaction state without leaving the review.
-2. **Repair.** **Fix automatically** checks the diagnosed issues against current source, prepares the scope and plan, and runs the coding agent in an isolated worktree. The result is captured and put through applicable checks and an independent visual review. Missing evidence and failed checks stay visible.
-3. **Decide.** Compare before and after and accept or reject. Rejection and counter-evidence requests need a reason. An accepted, verified repair can leave as a **draft PR** through a separate action; HappyHands never merges or deploys.
-
-One click delegates the scope and planning steps — it does not accept the result for you. A new interface with no baseline still needs explicit [Foundation approval](docs/harness.md) before implementation.
+1. **Inspect.** Capture the task on desktop and phone. Use `next` to see what evidence or decision the run needs. If the diagnosis finds no supported defect and you have no requested change, finish with a report.
+2. **Repair.** Authorize a specific scope. The agent records the design decision, plans the edit and works in a separate Git worktree. New interfaces without a baseline require [Foundation approval](docs/harness.md) first.
+3. **Decide.** Capture the same states again, run the applicable checks and obtain independent visual review. Open `report.html` to compare the originals, failures and remaining gaps. Record your decision with `judge`. Acceptance leaves publishing, merging and deployment to you.
 
 ### What supports a finding
 
 A reported defect needs a reproducible observation, a specific explanation of what is wrong, and a pointer to the skill snapshot it violates; the Harness checks the cited section, line and quotation. General advice and aesthetic preference do not enter the automatic repair list. An enhancement you asked for is recorded as a user request, not relabelled as an observed defect.
 
-Repairs follow the reviewed product's own design sources — the HappyHands UI profile applies to the workbench and to projects that explicitly adopted it. Original screenshots, earlier failures and excluded suggestions stay in the record, including when new counter-evidence forces a re-review while the original failure is retained. See the [finding admission policy](docs/finding-admission-policy.md) and the [HappyClaw counter-evidence case](docs/counter-evidence-review-2026-10-21.md).
+Repairs follow the product's own design sources and approved rules. Original screenshots, earlier failures and excluded suggestions stay in the record, even when new evidence changes the conclusion. See the [finding admission policy](docs/finding-admission-policy.md) and the [HappyClaw counter-evidence case](docs/counter-evidence-review-2026-10-21.md).
 
 ## Use your coding agent
 
@@ -68,9 +62,9 @@ Any AI CLI can operate the Harness if it has local terminal, repository and brow
 
 ## Scope and limits
 
-HappyHands is **free and open source** (MIT). The lightweight Skill is the supported way in; the workbench is optional. Coverage follows the capture plan and the checks that actually ran — pages you did not look at and interactions you did not exercise are not reviewed. Model and CLI services may need their own accounts or paid plans.
+HappyHands is **free and open source** (MIT). Coverage follows the capture plan and the checks that actually ran. Untested pages and interactions remain unreviewed. Model and CLI services may need their own accounts or paid plans.
 
-Lightweight runs default to `~/.happyhands/runs`, the source CLI and workbench to `.harness/`; an explicit output path overrides both. Model-assisted steps send the selected source context and images to the configured model service. Worktrees and repository checks are workflow safeguards, not a security sandbox — review shared exports before publishing them. See [data and execution details](docs/local-workbench.md) and the [open gaps](docs/remaining-work-2026-11-12.zh-CN.md).
+The installed Skill stores runs in `~/.happyhands/runs` by default. The source CLI uses `.harness/runs`. Use `--out` when creating a run to choose another directory. Model-assisted steps send selected context and images to the configured service. Reports can embed original screenshots. Inspect them before sharing. See [local data and execution](docs/local-workbench.md) and [open gaps](docs/remaining-work-2026-11-12.zh-CN.md).
 
 <details>
 <summary>Release history and what has been verified</summary>
@@ -81,18 +75,23 @@ Each release states its own verification in its notes. In short: historical real
 
 </details>
 
-## Run the workbench from source
+## Run from source
 
-The workbench is a local UI over the same Harness. It needs Git, Node.js **22.15+**, pnpm **11.19** and Chrome/Edge.
+For changes since the published release, use the source CLI with Git, Node.js **22.15+**, pnpm **11.19** and Chrome or Edge. Start the product's preview separately. Substitute its repository path, URL and task below.
 
 ```sh
 git clone https://github.com/ShuaiMXu/happyhands.git
 cd happyhands
 pnpm install --frozen-lockfile
-pnpm workbench
+pnpm harness quickstart --repo /path/to/product --url http://127.0.0.1:3000/ --task "Find the next renewal date"
 ```
 
-Keep that terminal running. `pnpm workbench` serves **http://127.0.0.1:4190/apps/designer/** on your machine — not the public website. Make sure the product you want reviewed has a working preview (start its own dev server separately if needed), then connect the repository directory, the preview URL and one specific user task. Design sources such as `DESIGN.md` or a tokens file are optional references to files that already exist in that repository.
+`quickstart` captures the initial page on desktop and phone. For menus, error recovery or other interactions, use [a capture plan](docs/harness.md). Replace `RUN` with the printed run directory. Follow `next` between stages. To see the evidence collected so far, use `report` and open the HTML file it prints.
+
+```sh
+pnpm harness next --run RUN
+pnpm harness report --run RUN
+```
 
 ## Design resources
 
@@ -113,17 +112,17 @@ GitHub star history grouped by calendar week, including the open week. The chart
 ## Development
 
 ```sh
-pnpm dev             # local development, port 4173
-pnpm design:check    # design documentation and integration contracts
-pnpm test            # engineering tests
+pnpm design:check    # verify pinned design methods and documentation links
+pnpm test            # unit and integration tests
+pnpm test:browser    # CLI browser checks
 pnpm regression      # versioned release cases
-pnpm build           # contract checks and production build
+pnpm build           # build the lightweight Skill
 ```
 
-The workbench UI lives in `apps/designer/`, the local service in `packages/workbench/`, and capture, execution and run storage in `packages/harness-core/`. A static build of this repository does not provide the writable local service; the public site is maintained in [happyhands-site](https://github.com/ShuaiMXu/happyhands-site). Before contributing, read [AGENTS.md](AGENTS.md), [DESIGN.md](DESIGN.md) and the [architecture](docs/architecture.md), and report only the checks you actually ran.
+The CLI starts in `scripts/harness.mjs`. Capture, execution and run storage live in `packages/harness-core/`. The public site is maintained separately in [happyhands-site](https://github.com/ShuaiMXu/happyhands-site). See [AGENTS.md](AGENTS.md) and the [architecture](docs/architecture.md) before contributing.
 
 ## Project links
 
 [Website](https://happyhands.cc) · [Harness guide](docs/harness.md) · [Roadmap](docs/next-steps.md) · [Issues](https://github.com/ShuaiMXu/happyhands/issues) · [Star history](https://www.star-history.com/?repos=ShuaiMXu%2Fhappyhands&type=date) · [Forks](https://github.com/ShuaiMXu/happyhands/forks)
 
-Original HappyHands source is licensed under MIT. Bundled third-party code and dependencies keep their own licenses, including tldraw's separate production-use requirements — see [third-party notices](THIRD_PARTY_NOTICES.md).
+Original HappyHands source is licensed under MIT. Bundled third-party code and dependencies keep their own licenses. See [third-party notices](THIRD_PARTY_NOTICES.md).

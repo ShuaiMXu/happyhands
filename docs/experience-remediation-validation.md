@@ -35,7 +35,7 @@ Private captures and agent logs remain outside the repository. Reports are execu
 ## Follow-up work
 
 1. Run this chain against an approved real product task, including repeated shared-component consumers and actual dropdown open/selected/focus/keyboard states.
-2. Add a workbench view for rule decisions, evidence gaps and remediation history; the current release supplies persisted contracts and reports.
+2. Check the offline report for rule decisions, evidence gaps and remediation history.
 3. Put every required device/state in the Capture Plan when full per-device rule coverage is needed; use native capture-time specialist evidence for richer interaction checks.
 4. Configure a supported CLI/model in the normal execution environment; the successful pilot used a temporary launcher.
 5. Extend owned methods through reviewed, accepted cases and regression tests. Automatic feedback-to-rule generalization is not implemented.

@@ -10,7 +10,7 @@ import {createRun,saveCapture,confirmFinding,saveEvaluation,saveVisualReview,loa
 import {verificationHash} from '../packages/harness-core/verification.js';
 import {readVisualReviewBinding} from '../packages/harness-core/visual-review-binding.js';
 import {exportRun,reindex} from '../packages/harness-core/export.js';
-import {runAiVisualReview} from '../packages/workbench/ai-review.js';
+import {runAiVisualReview} from '../packages/harness-core/ai-review.js';
 const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aZ1sAAAAASUVORK5CYII=','base64');
 async function fixture(t,{save=true}={}){
   const root=await mkdtemp(join(tmpdir(),'review-binding-'));t.after(()=>rm(root,{recursive:true,force:true}));

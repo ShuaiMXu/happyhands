@@ -10,7 +10,7 @@ import {captureWithDesignSystem,extractDesignSystem} from '../packages/harness-c
 import {designSystemContext,snapshotHash} from '../packages/skill-core/design-system.js';
 import {sourceFiles} from '../packages/skill-core/scan.js';
 import {exportRun} from '../packages/harness-core/export.js';
-import {runAiVisualReview} from '../packages/workbench/ai-review.js';
+import {runAiVisualReview} from '../packages/harness-core/ai-review.js';
 import {inventoryComponents} from '../packages/skill-core/components.js';
 import {buildDesignSystemExtraction} from '../packages/skill-core/design-system.js';
 import {readVisualReviewBinding} from '../packages/harness-core/visual-review-binding.js';

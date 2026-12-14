@@ -1,5 +1,4 @@
-// Browser-safe catalog shared by project settings and runtime validation.
-// Labels are translation keys; the workbench owns their localized text.
+// Stable intent IDs for project settings and runtime validation.
 export const designIntentOptions = Object.freeze([
   ['polish', '细节打磨'],
   ['layout', '布局与层级'],
