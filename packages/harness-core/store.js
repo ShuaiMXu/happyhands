@@ -957,7 +957,7 @@ function repairCandidates(selected, assessments) {
   }));
 }
 
-async function verifiedRepairRequest(run) {
+async function verifiedRepairRequest(run, {replayAll = false} = {}) {
   if (!run.manifest.repair) {
     if (run.manifest.confirmation?.authority === 'user-delegated' || run.manifest.plan?.repairRequestHash) throw Error('Missing delegated repair request.');
     return null;
@@ -973,7 +973,10 @@ async function verifiedRepairRequest(run) {
   }
   if (request.assessmentHash !== run.manifest.findingAssessments?.hash) throw Error('Repair candidate assessments changed after scope selection.');
   if (!request.diagnosisHash || !request.findingIds?.length || JSON.stringify(request.findingIds) !== JSON.stringify(reference.findingIds)) throw Error('Invalid repair scope.');
-  const {selected, assessments} = await readRepairSelection(run, request.findingIds, {expectedHash: request.diagnosisHash});
+  // Older requests recorded only the effective IDs. Recompute the entire
+  // eligible set on an --all retry to detect any widening without rewriting it.
+  const ids = replayAll && request.selection === undefined ? null : request.findingIds;
+  const {selected, assessments} = await readRepairSelection(run, ids, {expectedHash: request.diagnosisHash});
   if (selected.length !== request.findingIds.length || JSON.stringify(repairCandidates(selected, assessments)) !== JSON.stringify(request.candidates)) {
     throw Error('Repair candidates or their assessments changed after scope selection. Start a fresh review.');
   }
@@ -1181,12 +1184,13 @@ export async function saveRepairScope(directory, { findingId, expectedDiagnosisH
     const run = await loadRun(directory);
     assertBeforeExecution(run.manifest);
     const selection = findingId ? 'single' : 'all';
-    const prior = await verifiedRepairRequest(run);
+    const prior = await verifiedRepairRequest(run, {replayAll: !findingId});
     if (prior) {
       if (expectedDiagnosisHash !== undefined && prior.diagnosisHash !== expectedDiagnosisHash) {
         throw Error('The diagnosis changed after the authorized finding was selected.');
       }
-      if (prior.selection !== selection || (findingId && (prior.findingIds.length !== 1 || prior.findingIds[0] !== findingId))) {
+      if ((prior.selection !== undefined && prior.selection !== selection) ||
+          (findingId && (prior.findingIds.length !== 1 || prior.findingIds[0] !== findingId))) {
         throw Error('A different repair scope is already recorded. Start a fresh review to change it.');
       }
       // Retrying the same request must preserve the design decision and plan.
@@ -1215,6 +1219,7 @@ export async function saveRepairScope(directory, { findingId, expectedDiagnosisH
     assertExperienceSpec(run.spec);
     await writeJson(join(directory,SPEC),run.spec);
     run.manifest.findingId=id;
+    run.manifest.diagnosisState=null;
     run.manifest.repair={path:'repair-request.json',hash:createHash('sha256').update(JSON.stringify(request)).digest('hex'),findingIds:request.findingIds,authority:request.authority};
     run.manifest.confirmation={findingId:id,verdict:'supported',authority:'user-delegated',note:'User requested automatic investigation and repair of current candidates. Candidate correctness is not human-confirmed. Verify each candidate before editing; final human judgment remains pending.',at:request.requestedAt};
     run.manifest.plan=null;

@@ -230,6 +230,28 @@ test('repair retries preserve the recorded scope and cannot replace manual confi
  assert.deepEqual(await readFile(join(manual.directory,'run.json')),confirmed);
 });
 
+test('legacy requests can replay the exact effective set without migration or scope expansion',async t=>{
+ for(const scope of [{findingId:'SECOND'},{}]){
+  const {run:{directory}}=await ordinaryCandidates(t);
+  for(const findingId of ['TEST_FINDING','SECOND']){
+   await saveFindingAssessment(directory,{findingId,verdict:'defect',note:'Synthetic verified task failure',evidenceRefs:['E']});
+  }
+  const manifest=await saveRepairScope(directory,scope);
+  const path=join(directory,'repair-request.json');
+  const request=JSON.parse(await readFile(path));
+  delete request.selection;
+  const legacy=JSON.stringify(request);
+  await writeFile(path,legacy);
+  manifest.repair.hash=createHash('sha256').update(legacy).digest('hex');
+  await writeFile(join(directory,'run.json'),JSON.stringify(manifest));
+  const planned=await savePlan(directory,'AUTOMATIC_REPAIR');
+  assert.deepEqual(await saveRepairScope(directory,scope),planned);
+  if(scope.findingId)await assert.rejects(saveRepairScope(directory),/changed after scope selection/);
+  assert.deepEqual((await loadRun(directory)).manifest,planned);
+  assert.equal(await readFile(path,'utf8'),legacy);
+ }
+});
+
 async function evaluated(t){
  const {run}=await fixture(t);
  await confirmFinding(run.directory,'TEST_FINDING','supported','Make the fixture action explicit');

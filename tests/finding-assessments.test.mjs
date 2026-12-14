@@ -191,22 +191,23 @@ test('only the exact quickstart request bypasses assessment, including legacy qu
   assert.equal(spec.evidence[0].origin,'user-request');
   if(legacy)spec.evidence[0].origin='authored-sample';
   spec.evidence.push(...authoredSample.evidence);
-  spec.findings.push(...authoredSample.findings);
+  spec.findings.push(...structuredClone(authoredSample.findings));
+  spec.findings.find(item=>item.id==='F1').evidenceIds.push('E-request');
   assert.deepEqual(requestEvidence(spec).map(item=>item.observation),['User request: '+request]);
   const {directory,diagnosis}=await fixture(t,{input:spec});
   const pending=(await loadRun(directory)).manifest.diagnosisState.assessmentCandidates;
   assert.deepEqual(pending.map(item=>item.id).sort(),['F1','F2']);
   await assert.rejects(saveRepairScope(directory),/Assess candidates before repair-scope/);
-  for(const mutate of [
-   draft=>draft.evidence[0].observation='Different user request',
-   draft=>draft.findings.find(item=>item.id==='REQUEST').proposal='A different change',
-   draft=>draft.findings.find(item=>item.id==='REQUEST').evidenceRefs=['spec:E1'],
-   draft=>draft.findings.find(item=>item.id==='F1').evidenceRefs.push('spec:E-request')
+  await assert.rejects(saveRepairScope(directory,{findingId:'F1'}),/Assess candidates before repair-scope/);
+  for(const [findingId,mutate] of [
+   ['REQUEST',draft=>draft.evidence[0].observation='Different user request'],
+   ['REQUEST',draft=>draft.findings.find(item=>item.id==='REQUEST').proposal='A different change'],
+   ['REQUEST',draft=>draft.findings.find(item=>item.id==='REQUEST').evidenceRefs=['spec:E1']],
+   ['F1',draft=>draft.findings.find(item=>item.id==='F1').evidenceRefs=['spec:E-request']]
   ]){
    const draft=structuredClone(diagnosis);
    mutate(draft);
    await saveDiagnosis(directory,draft);
-   const findingId=draft.findings.find(item=>item.id==='F1').evidenceRefs.includes('spec:E-request')?'F1':'REQUEST';
    await assert.rejects(saveRepairScope(directory,{findingId}),/Assess candidates before repair-scope/);
   }
   await saveDiagnosis(directory,diagnosis);
@@ -216,6 +217,15 @@ test('only the exact quickstart request bypasses assessment, including legacy qu
   assert.equal(run.manifest.findingAssessments,undefined);
   assert.equal(run.manifest.confirmation.authority,'user-delegated');
  }
+});
+
+test('one user request cannot authorize multiple hand-authored observations',async t=>{
+ const input=structuredClone(authoredSample);
+ input.evidence.push({id:'ask',origin:'user-request',state:'page',observation:'Keep the calendar'});
+ for(const item of input.findings)item.evidenceIds=['ask'];
+ const {directory}=await fixture(t,{input});
+ assert.deepEqual((await loadRun(directory)).manifest.diagnosisState.assessmentCandidates.map(item=>item.id).sort(),['F1','F2']);
+ await assert.rejects(saveRepairScope(directory),/Assess candidates before repair-scope/);
 });
 
 test('a changed judgment record blocks execution after scope and plan are bound',async t=>{

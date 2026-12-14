@@ -20,8 +20,15 @@ function requestFinding(request) {
 export function requestEvidence(spec, finding) {
   return spec.evidence.filter(row => {
     if (finding && !finding.evidenceIds.includes(row.id)) return false;
-    if (row.origin === 'user-request') return Boolean(row.observation.trim());
-    if (row.origin !== 'authored-sample' || row.id !== 'E-request' || row.state !== 'page') return false;
+    if (row.origin === 'user-request') {
+      if (!row.observation.trim()) return false;
+      if (!finding) return true;
+      // A hand-authored request must be dedicated to this change. A shared
+      // reference is useful context but cannot exempt other observations.
+      if (row.id !== 'E-request') return finding.evidenceIds.length === 1 &&
+        !spec.findings.some(other => other.id !== finding.id && other.evidenceIds.includes(row.id));
+    } else if (row.origin !== 'authored-sample') return false;
+    if (row.id !== 'E-request' || row.state !== 'page') return false;
     const request = row.observation.match(/^User request: ([\s\S]+)$/)?.[1];
     if (!request || request !== request.trim()) return false;
     const expected = requestFinding(request);
