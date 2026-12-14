@@ -1,0 +1,27 @@
+packages/harness-core/store.js
+  s_c3a809bd8a1ec1::t_6b9026239589b5 960,976-979,1187,1192-1193,1222
+packages/harness-core/quickstart.js
+  s_c3a809bd8a1ec1::t_6b9026239589b5 23-31
+tests/finding-assessments.test.mjs
+  s_c3a809bd8a1ec1::t_c5f76c5719c718 194-195,201
+  s_c3a809bd8a1ec1::t_b91baf5733cc9e 202-206,222-228
+  s_c3a809bd8a1ec1::t_6a9a7959d768f0 229-230
+tests/repair-workflow.test.mjs
+  s_c3a809bd8a1ec1::t_b91baf5733cc9e 233-254
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "ace15ef2618933387abafa0799b647967980cac9",
+  "prompts": {},
+  "sessions": {
+    "s_c3a809bd8a1ec1": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a1862f-3e9c-7361-a6d6-1894f0493907",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "ShuaiMXu <49175785+ShuaiMXu@users.noreply.github.com>"
+    }
+  }
+}
