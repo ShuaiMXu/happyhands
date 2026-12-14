@@ -11,7 +11,7 @@
 
 <p align="center">
   <a href="https://happyhands.cc"><img alt="Website" src="https://img.shields.io/badge/website-happyhands.cc-202020?style=flat"></a>
-  <a href="https://github.com/ShuaiMXu/happyhands/releases/tag/v1.1.1"><img alt="v1.1.1" src="https://img.shields.io/badge/release-v1.1.1-F79B60?style=flat"></a>
+  <a href="https://github.com/ShuaiMXu/happyhands/releases/tag/v1.1.2"><img alt="v1.1.2" src="https://img.shields.io/badge/release-v1.1.2-F79B60?style=flat"></a>
   <a href="https://github.com/ShuaiMXu/happyhands/stargazers"><img alt="GitHub stars" src="https://img.shields.io/github/stars/ShuaiMXu/happyhands?style=flat&amp;label=Stars&amp;color=202020"></a>
   <a href="docs/harness.md"><img alt="Harness guide" src="https://img.shields.io/badge/docs-Harness_guide-202020?style=flat"></a>
 </p>
@@ -27,10 +27,10 @@ HappyHands 通过本地命令行和 Skill 帮助编码 Agent 评审产品。给�
 在你想要评审的产品仓库里执行（需要 Node.js 22.15+ 与 npm）：
 
 ```sh
-npx --yes --package=https://github.com/ShuaiMXu/happyhands/releases/download/v1.1.1/happyhands-lite-1.1.1.tgz happyhands install
+npx --yes --package=https://github.com/ShuaiMXu/happyhands/releases/download/v1.1.2/happyhands-lite-1.1.2.tgz happyhands install
 ```
 
-这条命令安装的是轻量 Skill——运行核心、固定版本方法文件与 8 项运行依赖——默认落到 Codex 的用户技能目录（`~/.codex/skills/happyhands`，或 `CODEX_HOME` 下），不会覆盖已有安装。要装到别的发现路径，加 `--agent claude-code`、`--agent dsh`（`~/.agents/skills`）或 `--scope project`（`.agents/skills/happyhands`）。装完后让 Agent 用 `$happyhands`，给出预览地址和一个具体用户任务即可。详见[轻量版指南](docs/lightweight.md) · [发布说明](https://github.com/ShuaiMXu/happyhands/releases/tag/v1.1.1) · [CLI 参考](docs/harness.md)。
+这条命令安装的是轻量 Skill——运行核心、固定版本方法文件与 8 项运行依赖——默认落到 Codex 的用户技能目录（`~/.codex/skills/happyhands`，或 `CODEX_HOME` 下），不会覆盖已有安装。要装到别的发现路径，加 `--agent claude-code`、`--agent dsh`（`~/.agents/skills`）或 `--scope project`（`.agents/skills/happyhands`）。装完后让 Agent 用 `$happyhands`，给出预览地址和一个具体用户任务即可。详见[轻量版指南](docs/lightweight.md) · [发布说明](https://github.com/ShuaiMXu/happyhands/releases/tag/v1.1.2) · [CLI 参考](docs/harness.md)。
 
 另外还需要 Git、已安装的 Chrome 或 Edge，以及能看截图的模型访问——已登录的 Codex CLI、`--agent claude-code`，或通过 `HAPPYHANDS_API_*` 配置的 API。装上 Skill 本身不代表修复已被验证，一次运行必须过它自己的门禁。
 
@@ -69,7 +69,7 @@ HappyHands **免费开源**（MIT）。结论以采集计划和实际执行的�
 <details>
 <summary>版本历史与已验证范围</summary>
 
-v1.1.1 是当前正式版；[v1.0.0](https://github.com/ShuaiMXu/happyhands/releases/tag/v1.0.0) 与 [Alpha.4](https://github.com/ShuaiMXu/happyhands/releases/tag/v0.1.0-alpha.4) 仍可下载。升级时用单独的 `--destination PATH`，不覆盖已有安装。
+v1.1.2 是当前正式版；[v1.0.0](https://github.com/ShuaiMXu/happyhands/releases/tag/v1.0.0) 与 [Alpha.4](https://github.com/ShuaiMXu/happyhands/releases/tag/v0.1.0-alpha.4) 仍可下载。升级时用单独的 `--destination PATH`，不覆盖已有安装。
 
 每个版本在自己的发布说明里交代验证范围。简要情况：历史真实产品案例跑在 macOS + Chrome + Codex 上；v1.0.0 的安装包通过过公开下载后的 Windows 冷安装；工程 CI 覆盖 Ubuntu 与 Windows 的 Node 22/24。仍未覆盖：Windows/Ubuntu 上的完整真实产品闭环、完整 Claude-only 或 DSH-only 闭环、真实新使用者接入、跨模型质量对照、真实的 `claude-code` 模型评审，以及真实的 Anthropic/OpenAI 调用（API 适配器目前只有 mock server 覆盖）。视频评审还需要明确可用的 FFmpeg/FFprobe 与真实的整段视听复核。
 

@@ -9,6 +9,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { resolve, join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { homedir } from 'node:os';
+import runtime from '../package.json' with { type: 'json' };
 import { createRun, loadRun, runFilePath, captureOnce, saveCapture, confirmFinding, readRepairCandidates, savePlan, saveEvaluation, saveJudgment, saveOnboarding, saveDiagnosis, saveVisualReview, recordAbsentBaseline, saveFoundationApproval } from '../packages/harness-core/store.js';
 import { captureBrowser, captureBrowserPlan, DEFAULT_VIEWPORTS } from '../packages/harness-core/browser.js';
 import { evaluateCaptures, evaluateFirstRender } from '../packages/harness-core/evaluate.js';
@@ -134,7 +135,7 @@ async function main() {
   const [requestedCommand, ...rest] = process.argv.slice(2);
   const command = ['--help', '-h'].includes(requestedCommand) ? 'help' : requestedCommand;
   if (!command || command === 'help') {
-    process.stdout.write(`HappyHands Harness v1.0.0 (workflow schema 0.1)
+    process.stdout.write(`HappyHands Harness v${runtime.version} (workflow schema 0.1)
 
 pnpm harness quickstart --repo DIRECTORY --url URL --task TEXT [--request TEXT] [--name TEXT] [--out DIRECTORY] [--browser chrome|msedge]
 pnpm harness init --spec FILE [--url URL] [--mode review|bootstrap] [--out DIRECTORY]
@@ -150,7 +151,7 @@ pnpm harness experience --run DIRECTORY --phase context [--surface public-page|a
 pnpm harness experience --run DIRECTORY --phase audit|decision --input FILE
 pnpm harness check --run DIRECTORY [--url URL] [--plan FILE] [--states ID1,ID2] [--repo DIRECTORY] [--browser chrome|msedge] [--fast true]
 pnpm harness derive-routes --plan FILE --repo DIRECTORY [--out FILE]
-pnpm harness model-diagnose --run DIRECTORY [--model ID] [--language zh|en] [--agent ID] [--max-model-calls N] [--max-total-calls N] [--max-input-tokens N] [--max-output-tokens N] [--preflight-only true]
+pnpm harness model-diagnose --run DIRECTORY [--model ID] [--language zh|en] [--agent ID] [--max-model-calls N] [--max-total-calls N] [--max-input-tokens N] [--max-output-tokens N] [--retry-reason TEXT] [--preflight-only true]
 pnpm harness model-review --run DIRECTORY [--model ID] [--language zh|en] [--agent ID] [--max-model-calls N] [--resume-review true] [--max-total-calls N] [--max-input-tokens N] [--max-output-tokens N] [--retry-reason TEXT] [--preflight-only true] [--probe-vision true] [--prescreen-unchanged true]
 pnpm harness review-costs --run DIRECTORY
 pnpm harness review-budget --run DIRECTORY --input POLICY.json --reason TEXT
@@ -167,7 +168,8 @@ pnpm harness verify --run DIRECTORY --phase before|after [--repo DIRECTORY]
 pnpm harness attest --run DIRECTORY --input FILE
 pnpm harness confirm --run DIRECTORY --finding ID --verdict supported|stale --note TEXT
 pnpm harness plan --run DIRECTORY [--finding ID] (required for review)
-pnpm harness execute --run DIRECTORY --repo DIRECTORY [--agent ID] [--command PATH] [--model CODEX_MODEL]
+pnpm harness execute --run DIRECTORY --repo DIRECTORY [--agent self|ID] [--command PATH] [--model CODEX_MODEL]
+pnpm harness execute-finish --run DIRECTORY
 pnpm harness evaluate --run DIRECTORY
 pnpm harness judge --run DIRECTORY --decision accept|reject [--reason TEXT] (required for reject)
 pnpm harness withdraw-judgment --run DIRECTORY --reason TEXT
@@ -193,7 +195,9 @@ Before an experience audit, context starts with inspect. Use method for the prim
 After the audit, context returns the design-decision materials.
 
 export copies an allow-list of run files into a statically served folder; it never copies the Git worktree or the agent event log.
-init, capture and plan do not edit the target repository. execute explicitly starts the selected agent in a new Git worktree; it does not push or deploy, and a run whose agent touched the host repository is failed.
+init, capture and plan do not edit the target repository. execute starts the selected agent in a new Git worktree.
+With --agent self, edit only in the prepared worktree and run execute-finish to record the changes.
+Execution never pushes or deploys. A run fails if the agent modifies the host repository.
 
 A run is either a review run or a bootstrap run. onboard infers which by probing the entry routes: a route that
 renders gives a baseline to review, a route that is missing has to be built first. A bootstrap run has no baseline,

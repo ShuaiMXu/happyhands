@@ -357,7 +357,7 @@ export async function runAiVisualReview(directory, options) {
   if(originalCount<=12&&!hasOverview){
     const captures=Object.fromEntries(['before','after'].map(phase=>[phase,effectiveManifest.captures[phase]?{states:batches.flatMap(batch=>batch[phase])}:null]));
     const reviewStage=batches.length>1?'normal-layout-then-interaction':batches[0]?.reviewStage;
-    if(!active||run.retryAttempt)assertReviewCallBudget(options.maxModelCalls,options.resumeIdentity?0:1);
+    if(!active||run.retryAttempt)assertReviewCallBudget(options.maxModelCalls,options.preflightOnly||options.resumeIdentity?0:1);
     const preflight=await saveNativeReviewPlan(directory,options,{regionalCalls:1,crossCalls:0,unchangedCandidates});assertGoalBoundCallCeiling(run,options,preflight);if(options.preflightOnly)return {status:'preflight-only',plan:preflight};
     if(!unchangedRecords.length){
       return reviewBatch(directory,{...run,manifest:{...run.manifest,captures}},{...options,reviewStage,plannedManifest:run.manifest});
@@ -381,7 +381,7 @@ export async function runAiVisualReview(directory, options) {
     const actual=pngDimensions(await readFile(runFilePath(directory,entry.screenshot)));
     if(actual.width!==entry.screenshotSize.width||actual.height!==entry.screenshotSize.height)throw Error('Whole-page screenshot dimensions do not match capture metadata: '+entry.screenshot);
   }
-  if(!active||run.retryAttempt)assertReviewCallBudget(options.maxModelCalls,options.resumeIdentity?0:batches.length+(whole.ready?1:0));
+  if(!active||run.retryAttempt)assertReviewCallBudget(options.maxModelCalls,options.preflightOnly||options.resumeIdentity?0:batches.length+(whole.ready?1:0));
   const preflight=await saveNativeReviewPlan(directory,options,{regionalCalls:batches.length,crossCalls:whole.ready?1:0,unchangedCandidates});assertGoalBoundCallCeiling(run,options,preflight);if(options.preflightOnly)return {status:'preflight-only',plan:preflight};
   for(const [index,batch] of batches.entries()){
     options.signal.throwIfAborted();

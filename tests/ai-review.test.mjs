@@ -523,11 +523,16 @@ test('an existing whole-page review does not replace the requested capability pr
  assert.deepEqual((await loadRun(run.directory)).manifest.visualReviews,previous);
 });
 
-test('native preflight prepares the complete bound image plan without invoking or reserving a model',async t=>{
- const {run,cwd}=await wholeFixture(t);let calls=0;
- const result=await runAiVisualReview(run.directory,{cwd,preflightOnly:true,signal:new AbortController().signal,generate:async()=>{calls++;}});
- assert.equal(calls,0);assert.equal(result.status,'preflight-only');assert.equal(result.plan.originals.length,34);assert.equal(result.plan.potentialModelCalls,4);assert.equal((await loadRun(run.directory)).manifest.reviewCosts,undefined);
-});
+for (const [scope,setup,planned] of [['scoped',fixture,1],['whole-page',wholeFixture,4]]) {
+ test(`initial ${scope} preflight with zero budget reports the full plan without reserving a call`,async t=>{
+  const {run,cwd}=await setup(t);
+  const preview=await runAiVisualReview(run.directory,{cwd,preflightOnly:true,maxModelCalls:0,signal:new AbortController().signal,generate:()=>assert.fail('Preflight invoked the model')});
+  assert.equal(preview.status,'preflight-only');
+  assert.equal(preview.plan.potentialModelCalls,planned);
+  if(scope==='whole-page')assert.equal(preview.plan.originals.length,34);
+  assert.equal((await loadRun(run.directory)).manifest.reviewCosts,undefined);
+ });
+}
 test('changed protocol or runtime identity never reuses a stale raw batch',async t=>{
  const {run,cwd}=await fixture(t);let calls=0;
  const execute=identity=>runAiVisualReview(run.directory,{cwd:cwd+'-'+identity,resumeIdentity:{model:'synthetic',version:identity},signal:new AbortController().signal,generate:async(c,a,o)=>{calls++;await generator({...result,screenshotRefs:['after/desktop.png']})(c,a,o);}});
