@@ -1,6 +1,7 @@
 import { COMPONENT_LINEAGE_CRITERION } from '../experience-core/component-lineage.js';
 import {AUDIT_READING_TOPICS, buildAuditStepReadingPlan, buildGuidanceReadingPlan} from '../skill-core/guidance-reading-plan.js';
 import {reviewGoalSchema} from './review-goal.js';
+import {requestEvidence} from './quickstart.js';
 import {auditReadingMethods, METHOD_POLICY} from '../skill-core/method-policy.js';
 import {EXPERIENCE_POLICY,CURRENT_EXPERIENCE_POLICY,supportedExperiencePolicy,REVIEW_DIMENSIONS,experienceRequired,configuredExperienceSurface} from './experience-contract.js';
 export {EXPERIENCE_POLICY,CURRENT_EXPERIENCE_POLICY,supportedExperiencePolicy,REVIEW_DIMENSIONS,experienceRequired,assertExperienceAssessments} from './experience-contract.js';
@@ -254,7 +255,7 @@ export async function experienceContext(directory, surface, {step, topic} = {}) 
    const designSources = sources.map(({id, path, sha256}) => ({
     ...(id ? {id} : {}), path, sha256, relativeTo: id ? 'run' : 'project'
    }));
-   const requestedChange = run.spec.evidence?.find(row => row.id === 'E-request')?.observation;
+   const requestedChange = requestEvidence(run.spec).map(row => row.observation).join('\n');
    return {step: auditStep, surface, policy, project: run.spec.project, sourceSpec: 'experience.json',
     ...(requestedChange ? {requestedChange} : {}), originals, designSources,
     ...(designSources.some(source => source.relativeTo === 'project') ? {projectRoot: run.manifest.onboarding.config.repo} : {}),

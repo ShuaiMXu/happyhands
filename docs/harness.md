@@ -8,7 +8,7 @@ For the installed lightweight Skill, see [lightweight setup](lightweight.md). In
 
 Use `pnpm harness next --run RUN` after each stage. Replace `RUN` with the directory returned by the entry command. Read `cli.actor`, `cli.steps` and any blocking reason. Fill placeholders from the actual task, evidence and user decisions. The CLI prints proposed commands without running them.
 
-For an existing page, capture the baseline, record an experience audit, diagnose it and assess candidates. When the user authorizes a specific finding, use `next --run RUN --authorized-finding FINDING_ID` to get the scoped commands. Use `repair-scope --run RUN --all true` only for an authorized batch. The resulting `repair-request.json` records delegated scope. Check the evidence, skip false positives and report what was repaired, skipped or left unresolved.
+For an existing page, capture the baseline, record an experience audit, diagnose it and assess candidates. Use `next --run RUN --authorized-finding FINDING_ID` for one authorized finding or `repair-scope --run RUN --all true` for an authorized batch. Before execution, repeating the same selection preserves the plan. Start a fresh review to change the scope. Check the evidence, skip false positives and report what was repaired, skipped or left unresolved.
 
 A repair needs a design decision, a scoped plan, isolated execution, matched captures, evaluation and independent review. Record the user's final judgment separately. When the verified diagnosis has no reportable findings, generate a diagnostic report and stop.
 

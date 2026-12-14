@@ -26,7 +26,7 @@ const original='before/desktop.png';
 async function fixture(t,{sourceBound=false,extraOriginals=[]}={}){
  const root=await mkdtemp(join(tmpdir(),'hh-experience-'));t.after(()=>rm(root,{recursive:true,force:true}));
  const spec=structuredClone(sample);spec.project={...spec.project,name:'Renewal protocol fixture',goal:'Help domain owners identify an upcoming renewal and decide what to do',audience:'Domain owners',task:'Find upcoming renewal, understand cost and choose next action'};
- spec.evidence.push({id:'E-request',state:'page',observation:'User request: Keep the calendar',origin:'authored-sample'});
+ spec.evidence.push({id:'E-request',state:'page',observation:'User request: Keep the calendar',origin:'user-request'});
  const {directory}=await createRun({spec,url:'http://localhost',outputRoot:root,experiencePolicy:EXPERIENCE_POLICY});
  const capture=async phase=>{
   const path=`${phase}/desktop.png`;
@@ -301,7 +301,11 @@ test('a delegated @2 scope freezes the diagnosis before the design decision and 
  assert.deepEqual(await readFile(join(directory,'diagnosis.json')),original);
  decision.findingId='AUTOMATIC_REPAIR';
  await saveExperienceRecord(directory,'decision',decision);
- await savePlan(directory,decision.findingId);
+ const planned=await savePlan(directory,decision.findingId);
+ assert.deepEqual(await saveRepairScope(directory,{findingId:finding.id}),planned);
+ await assert.rejects(saveRepairScope(directory),/different repair scope/);
+ await assert.rejects(saveRepairScope(directory,{findingId:'F1'}),/different repair scope/);
+ assert.deepEqual((await loadRun(directory)).manifest,planned);
  const {brief}=await readVerifiedExecutionPlan(await loadRun(directory));
  assert.match(brief,/TRANSIENT/);
 });

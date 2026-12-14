@@ -9,6 +9,7 @@ import {createHash} from 'node:crypto';
 import {fileURLToPath} from 'node:url';
 import {createRun,saveCapture,saveDiagnosis,saveFindingAssessment,saveExecution,saveVisualReview,saveFoundationApproval,saveRepairScope,savePlan,loadRun,verifiedExecutionBrief,confirmFinding,saveEvaluation,saveJudgment,recordAbsentBaseline} from '../packages/harness-core/store.js';
 import {readFindingAssessments} from '../packages/harness-core/finding-assessments.js';
+import {diagnoseRun} from '../packages/harness-core/diagnosis.js';
 import {exportRun} from '../packages/harness-core/export.js';
 import {workflowState} from '../packages/harness-core/workflow.js';
 import {nextCliCommand} from '../packages/harness-core/next-command.js';
@@ -19,9 +20,17 @@ const visualQa=(verdict='pass')=>({schemaVersion:'0.1',skillId:'visual-qa-evalua
 async function fixture(t,mode='review'){
  const root=await mkdtemp(join(tmpdir(),'repair-workflow-'));t.after(()=>rm(root,{recursive:true,force:true}));
  await mkdir(join(root,'.harness','runs'),{recursive:true});
- const run=await createRun({spec,url:'http://127.0.0.1:4321',mode,outputRoot:join(root,'.harness','runs'),id:'stage-test'});
+ const input=structuredClone(spec);
+ if(mode==='review'){
+  input.evidence=[{id:'E',state:'page',origin:'user-request',observation:'Make the action name explicit'}];
+  input.findings=[{id:'TEST_FINDING',title:'Fixture action',evidenceIds:['E'],impact:3,confidence:4,effort:1,proposal:'Make the action name explicit'}];
+ }
+ const run=await createRun({spec:input,url:'http://127.0.0.1:4321',mode,outputRoot:join(root,'.harness','runs'),id:'stage-test'});
  for(const phase of ['before','after']){await mkdir(join(run.directory,phase));await writeFile(join(run.directory,phase,'desktop.png'),'fixture');}
- if(mode==='review'){await saveCapture(run.directory,'before',capture('before'));await saveDiagnosis(run.directory,{schemaVersion:'0.1',evaluatorVersion:'fixture@1',experienceScore:{status:'insufficient-evidence'},findings:[{id:'TEST_FINDING',title:'Fixture action',evidenceRefs:['E'],impact:3,confidence:4,effort:1,priority:12,verificationStatus:'authored-candidate',sources:[{type:'experience-spec',id:'TEST_FINDING'}],proposal:'Make the action name explicit'}],evidence:[{id:'E',source:'authored-sample',type:'authored-observation',observation:'Synthetic user explicitly requests a clearer action name.'}]});}
+ if(mode==='review'){
+  await saveCapture(run.directory,'before',capture('before'));
+  await saveDiagnosis(run.directory,diagnoseRun({run:await loadRun(run.directory)}));
+ }
  return {run,root};
 }
 
@@ -34,6 +43,8 @@ async function status(run){
 async function ordinaryCandidates(t){
  const result=await fixture(t),{run}=result;
  const diagnosis=JSON.parse(await readFile(join(run.directory,'diagnosis.json'),'utf8'));
+ diagnosis.evidence[0].id='E';
+ diagnosis.findings[0].evidenceRefs=['E'];
  diagnosis.evidence[0].source='source-code';
  diagnosis.evidence[0].observation='Synthetic observation, not an explicit user request.';
  diagnosis.findings.push({...diagnosis.findings[0],id:'SECOND',title:'Second candidate'});
@@ -145,6 +156,8 @@ test('automatic repair binds every eligible candidate without inventing human ve
  diagnosis.findings.push({...diagnosis.findings[0],id:'SECOND',title:'Second repair'});
  diagnosis.findings.push({...diagnosis.findings[0],id:'STALE',verificationStatus:'stale-candidate'});
  await saveDiagnosis(run.directory,diagnosis);
+ await assert.rejects(saveRepairScope(run.directory),/Assess candidates before repair-scope: SECOND/);
+ await saveFindingAssessment(run.directory,{findingId:'SECOND',verdict:'defect',note:'Synthetic independent check of the second candidate',evidenceRefs:['spec:E']});
  await saveRepairScope(run.directory);
  let current=await loadRun(run.directory);
  assert.deepEqual(current.manifest.repair.findingIds,['TEST_FINDING','SECOND']);
@@ -190,7 +203,31 @@ test('next carries exact prior authorization into the bound repair command witho
  assert.equal(manifest.confirmation.authority,'user-delegated');
  assert.equal(manifest.judgment,null);
  assert.equal((await next()).stage,'needs-plan');
- await assert.rejects(invoke(...current.cli.steps[0].argv),/confirmation is already recorded/);
+ assert.deepEqual(await invoke(...current.cli.steps[0].argv),manifest);
+ const planned=await savePlan(run.directory,manifest.findingId);
+ assert.deepEqual(await invoke(...current.cli.steps[0].argv),planned);
+ await assert.rejects(invoke(...step.argv),/diagnosis changed/);
+ assert.equal((await next()).stage,'needs-execution');
+});
+
+test('repair retries preserve the recorded scope and cannot replace manual confirmation',async t=>{
+ const {run:{directory}}=await ordinaryCandidates(t);
+ for(const findingId of ['TEST_FINDING','SECOND']){
+  await saveFindingAssessment(directory,{findingId,verdict:'defect',note:'Synthetic task failure with counterevidence checked',evidenceRefs:['E']});
+ }
+ await saveRepairScope(directory);
+ const planned=await savePlan(directory,'AUTOMATIC_REPAIR');
+ const readArtifacts=()=>Promise.all(['run.json','experience.json','repair-request.json',planned.plan.path].map(path=>readFile(join(directory,path))));
+ const original=await readArtifacts();
+ assert.deepEqual(await saveRepairScope(directory),planned);
+ await assert.rejects(saveRepairScope(directory,{findingId:'SECOND'}),/different repair scope/);
+ await assert.rejects(confirmFinding(directory,'SECOND','supported','Another scope'),/delegated repair scope/);
+ assert.deepEqual(await readArtifacts(),original);
+ const {run:manual}=await fixture(t);
+ await confirmFinding(manual.directory,'TEST_FINDING','supported','Synthetic confirmation');
+ const confirmed=await readFile(join(manual.directory,'run.json'));
+ await assert.rejects(saveRepairScope(manual.directory),/confirmation is already recorded/);
+ assert.deepEqual(await readFile(join(manual.directory,'run.json')),confirmed);
 });
 
 async function evaluated(t){
