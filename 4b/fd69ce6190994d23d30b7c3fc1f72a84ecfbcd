@@ -1,0 +1,23 @@
+tests/ai-review.test.mjs
+  s_c3a809bd8a1ec1::t_7b6198801fb0aa 438,444-490,541
+docs/review-outcomes-and-cost.md
+  s_c3a809bd8a1ec1::t_7a7443332998a0 13
+packages/harness-core/ai-review.js
+  s_c3a809bd8a1ec1::t_933962d6ebc703 2,12,19,200-202,206,212,214,216-219,243-246,248-250,288,294,298,330
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "4bfd69ce6190994d23d30b7c3fc1f72a84ecfbcd",
+  "prompts": {},
+  "sessions": {
+    "s_c3a809bd8a1ec1": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a1862f-3e9c-7361-a6d6-1894f0493907",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "ShuaiMXu <49175785+ShuaiMXu@users.noreply.github.com>"
+    }
+  }
+}
