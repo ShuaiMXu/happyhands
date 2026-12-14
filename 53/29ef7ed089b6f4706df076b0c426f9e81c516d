@@ -1,0 +1,39 @@
+tests/lite-distribution.test.mjs
+  s_c3a809bd8a1ec1::t_f8e70ab2c94df1 16-28,42,61-62
+docs/lightweight.md
+  s_c3a809bd8a1ec1::t_8841f9381b4458 3,14,19
+skills/happyhands/bin/happyhands.mjs
+  s_c3a809bd8a1ec1::t_8841f9381b4458 27
+README.zh-CN.md
+  s_c3a809bd8a1ec1::t_8841f9381b4458 14,30,33,72
+packages/harness-core/ai-review.js
+  s_c3a809bd8a1ec1::t_3512836b82092f 360,384
+package.json
+  s_c3a809bd8a1ec1::t_8841f9381b4458 3
+README.md
+  s_c3a809bd8a1ec1::t_8841f9381b4458 14,30,33,72
+distribution/lite/package.json
+  s_c3a809bd8a1ec1::t_8841f9381b4458 3
+tests/ai-review.test.mjs
+  s_c3a809bd8a1ec1::t_e0b3904b46816b 526-535
+scripts/harness.mjs
+  s_c3a809bd8a1ec1::t_506720775452a0 12,138,154,171-172,198-200
+distribution/lite/package-lock.json
+  s_c3a809bd8a1ec1::t_c0f7270312b9a5 3,9
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "5329ef7ed089b6f4706df076b0c426f9e81c516d",
+  "prompts": {},
+  "sessions": {
+    "s_c3a809bd8a1ec1": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a1862f-3e9c-7361-a6d6-1894f0493907",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "ShuaiMXu <49175785+ShuaiMXu@users.noreply.github.com>"
+    }
+  }
+}
