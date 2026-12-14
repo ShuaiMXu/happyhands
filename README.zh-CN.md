@@ -19,6 +19,10 @@
   <a href="#安装">安装</a> · <a href="#第一次审查">第一次审查</a> · <a href="#接入你的编码-agent">接入 Agent</a> · <a href="README.md">English</a>
 </p>
 
+https://github.com/user-attachments/assets/19607c8f-3fb4-4db5-826e-ff664980dbce
+
+<sub>37 秒看 HappyHands · 选取设计参考、预览深浅主题、检查手机布局。片中包含早期工作台画面。</sub>
+
 **[官网接入页案例](https://github.com/ShuaiMXu/happyhands-site/pull/73)** · 用户填好项目目录后，页面仍提示目录缺失。修复后，旧报错会消失，按 Tab 键也能聚焦到下一步按钮。
 
 ## 安装

@@ -19,6 +19,10 @@
   <a href="#install">Install</a> · <a href="#your-first-review">First review</a> · <a href="#use-your-coding-agent">Agents</a> · <a href="README.zh-CN.md">简体中文</a>
 </p>
 
+https://github.com/user-attachments/assets/19607c8f-3fb4-4db5-826e-ff664980dbce
+
+<sub>HappyHands in 37 seconds · Design references, light and dark previews, and mobile layout checks. Includes footage of the earlier workbench.</sub>
+
 **[Case study from our setup page](https://github.com/ShuaiMXu/happyhands-site/pull/73)** · A missing-folder error stayed on screen after the user entered a valid path. After the fix, the error cleared and keyboard users could Tab to the next action.
 
 ## Install
