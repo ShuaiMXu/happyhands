@@ -1,0 +1,44 @@
+tests/repair-workflow.test.mjs
+  s_c3a809bd8a1ec1::t_6572184b749ed3 206-226,229
+  s_c3a809bd8a1ec1::t_906178a0d003d8 227-228,230
+  s_c3a809bd8a1ec1::t_93f2ef5a57c122 12,23-28,30-33,46-47,159-160
+skills/happyhands/references/workflow.md
+  s_c3a809bd8a1ec1::t_93f2ef5a57c122 35
+tests/experience-orchestration.test.mjs
+  s_c3a809bd8a1ec1::t_12b3535fed665a 29
+  s_c3a809bd8a1ec1::t_55f3fee81b9146 304-308
+packages/harness-core/experience-orchestration.js
+  s_c3a809bd8a1ec1::t_12b3535fed665a 4,258
+packages/harness-core/finding-assessments.js
+  s_c3a809bd8a1ec1::t_12b3535fed665a 2,33,35-44
+packages/harness-core/quickstart.js
+  s_c3a809bd8a1ec1::t_12b3535fed665a 14-33,44-45
+packages/harness-core/store.js
+  s_c3a809bd8a1ec1::t_ab05cf9f302c7b 960,963,969-973,980-985,1084,1115,1119-1121,1182-1195,1198,1210,1235
+  s_c3a809bd8a1ec1::t_12b3535fed665a 614,1141
+  s_c3a809bd8a1ec1::t_6c092d985657b5 1122
+tests/finding-assessments.test.mjs
+  s_c3a809bd8a1ec1::t_23e5487b2be594 13,19,22,24,29-32,50,160,168-218
+skills/happyhands/SKILL.md
+  s_c3a809bd8a1ec1::t_93f2ef5a57c122 31
+experience.schema.json
+  s_c3a809bd8a1ec1::t_12b3535fed665a 277
+docs/harness.md
+  s_c3a809bd8a1ec1::t_7a7443332998a0 11
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "6604671d7e5e00e22b9b7df7bb4b9a0f06dcc53e",
+  "prompts": {},
+  "sessions": {
+    "s_c3a809bd8a1ec1": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a1862f-3e9c-7361-a6d6-1894f0493907",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "ShuaiMXu <49175785+ShuaiMXu@users.noreply.github.com>"
+    }
+  }
+}
