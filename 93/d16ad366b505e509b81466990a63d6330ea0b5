@@ -1,0 +1,71 @@
+packages/harness-core/review-costs.js
+  s_c3a809bd8a1ec1::t_54cf57c1c21369 117,129,134-145
+  s_c3a809bd8a1ec1::t_3cb823a5246482 2,147,160-162,214-218,228
+tests/experience-orchestration.test.mjs
+  s_c3a809bd8a1ec1::t_0b615dc86e7465 13,287-306
+  s_c3a809bd8a1ec1::t_38c8264b0beef9 307-308
+tests/repair-workflow.test.mjs
+  s_c3a809bd8a1ec1::t_3c14d681d1b262 8,91-127
+tests/review-costs.test.mjs
+  s_c3a809bd8a1ec1::t_f686d7b84fcd61 42-79
+tests/api-models.test.mjs
+  s_c3a809bd8a1ec1::t_2fb230231411fa 9-12,98-152,208
+  s_c3a809bd8a1ec1::t_6c6e0cd9d4245b 195-207
+  s_c3a809bd8a1ec1::t_1953448733da1d 153,209
+packages/harness-core/review-runtime-identity.js
+  s_c3a809bd8a1ec1::t_1ba33d9160093e 2-3,31-35,48-64
+docs/harness.md
+  s_c3a809bd8a1ec1::t_8afedf8930e1cd 330-332
+packages/harness-core/api-models.js
+  s_c3a809bd8a1ec1::t_76dc41720fe9b1 88-115,126,141,171,182-186
+packages/harness-core/headless-models.js
+  s_c3a809bd8a1ec1::t_7d4d9c3cc8060f 21,23
+tests/agent-adapters.test.mjs
+  s_c3a809bd8a1ec1::t_8f9c68f4bbb11c 105-117
+packages/harness-core/model-adapters.js
+  s_c3a809bd8a1ec1::t_c543ec304415c7 181-183,190,194-195,198
+  s_c3a809bd8a1ec1::t_0a9d5dfb2801ae 12,103,129,220
+tests/review-batch-cache.test.mjs
+  s_c3a809bd8a1ec1::t_bd164690a1414f 5,15-31
+  s_c3a809bd8a1ec1::t_8afedf8930e1cd 2
+  s_c3a809bd8a1ec1::t_c9a49086f8369c 32
+tests/baseline-model.test.mjs
+  s_c3a809bd8a1ec1::t_bd164690a1414f 129-132
+  s_c3a809bd8a1ec1::t_5560453ac58969 8-9,57-128,133-134
+  s_92b4bded65b28e::t_64a6bdb5a690f0 135
+packages/harness-core/review-batch-cache.js
+  s_c3a809bd8a1ec1::t_f6339d6e58f844 13-15
+  s_c3a809bd8a1ec1::t_f1ee5c172518f2 6,10-12
+packages/harness-core/baseline-diagnosis.js
+  s_c3a809bd8a1ec1::t_f6339d6e58f844 181,187,192-205,210,213,216-217,306,310,312
+  s_c3a809bd8a1ec1::t_f1ee5c172518f2 235
+  s_c3a809bd8a1ec1::t_783f88b90933a3 1,99,144-148,150-180,182-183,186,212,218-230,232-234,238,242,253,293,295-305,307-309,311,313-314
+packages/harness-core/store.js
+  s_c3a809bd8a1ec1::t_0ddc7e47211185 573-575,953-959,961-964,969-973,1008,1022,1073-1074,1104-1109,1112-1115,1117-1120,1124,1129,1184
+packages/harness-core/diagnose-product.js
+  s_c3a809bd8a1ec1::t_f1ee5c172518f2 98
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "93d16ad366b505e509b81466990a63d6330ea0b5",
+  "prompts": {},
+  "sessions": {
+    "s_92b4bded65b28e": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a22bee-247a-7fc3-b14a-43c54a370c36",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "ShuaiMXu <49175785+ShuaiMXu@users.noreply.github.com>"
+    },
+    "s_c3a809bd8a1ec1": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a1862f-3e9c-7361-a6d6-1894f0493907",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "ShuaiMXu <49175785+ShuaiMXu@users.noreply.github.com>"
+    }
+  }
+}
