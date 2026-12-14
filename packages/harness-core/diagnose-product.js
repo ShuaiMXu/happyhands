@@ -95,6 +95,7 @@ export async function diagnoseProduct(directory, {
     await onProgress?.({stage: 'model-diagnosis'});
     diagnosis = await diagnoseBaseline(directory, diagnosis, {
       cwd, generate, signal, language, costPolicy, maxModelCalls, trackCosts, modelIdentity, retryReason,
+      previousCompleteHash: previousComplete ? run.manifest.diagnosis.hash : null,
       onProgress: progress => onProgress?.({stage: 'model-diagnosis', ...progress})
     });
   } catch (error) {

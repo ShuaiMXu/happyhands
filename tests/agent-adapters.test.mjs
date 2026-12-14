@@ -102,6 +102,19 @@ test('Claude Code execution can run project checks, cannot publish, and can read
   assert.ok(claudeAllowedTools({HAPPYHANDS_CLAUDE_ALLOWED_TOOLS: 'Bash(cargo test:*)'}).includes('Bash(cargo test:*)'));
 });
 
+test('Claude Code review preserves a missing receipt without forwarding raw messages as usage', async () => {
+  for (const usage of [undefined, {}, {input_tokens: 0}, {output_tokens: 1}]) {
+    const generate = async (_command, _args, options) => {
+      options.onOutput(JSON.stringify({type: 'result', subtype: 'success', result: 'review output', usage}));
+    };
+    const launch = adaptModelLauncher(generate, 'claude-code');
+    const output = [];
+    const result = await launch('codex', ['exec', '--', '-'], {onOutput: chunk => output.push(chunk)});
+    assert.equal(result, 'review output');
+    assert.deepEqual(JSON.parse(output.join('')), {type: 'turn.completed', usage: null});
+  }
+});
+
 test('a CLI declared in agents.json executes, reviews and must state every boundary clause', async t => {
   const directory = await temporary(t);
   const agentsFile = join(directory, 'agents.json');

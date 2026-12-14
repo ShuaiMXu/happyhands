@@ -5,6 +5,7 @@ import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
+import {createHash} from 'node:crypto';
 import {fileURLToPath} from 'node:url';
 import {createRun,saveCapture,saveDiagnosis,saveFindingAssessment,saveExecution,saveVisualReview,saveFoundationApproval,saveRepairScope,savePlan,loadRun,verifiedExecutionBrief,confirmFinding,saveEvaluation,saveJudgment,recordAbsentBaseline} from '../packages/harness-core/store.js';
 import {readFindingAssessments} from '../packages/harness-core/finding-assessments.js';
@@ -87,6 +88,43 @@ test('an assessed individual repair is not blocked by another unassessed candida
  const current=await loadRun(run.directory);
  assert.deepEqual(current.manifest.repair.findingIds,['TEST_FINDING']);
  assert.deepEqual((await readFindingAssessments(current,JSON.parse(await readFile(join(run.directory,'diagnosis.json'))))).map(item=>item.findingId),['TEST_FINDING']);
+ await savePlan(run.directory,current.manifest.findingId);
+ assert.match(await verifiedExecutionBrief(await loadRun(run.directory)),/TEST_FINDING/);
+});
+
+// Older builds allowed a replacement diagnosis (with a valid new file hash)
+// while keeping the prior scope and, in legacy runs, an executable plan.
+async function replaceDiagnosis(directory,diagnosis) {
+ const bytes=JSON.stringify(diagnosis,null,2)+'\n';
+ const path=join(directory,'run.json');
+ const manifest=JSON.parse(await readFile(path));
+ manifest.diagnosis.hash=createHash('sha256').update(bytes).digest('hex');
+ await writeFile(join(directory,'diagnosis.json'),bytes);
+ await writeFile(path,JSON.stringify(manifest));
+}
+
+test('a prior scope cannot generate a plan after the assessed finding disappeared',async t=>{
+ const {run:{directory},diagnosis}=await ordinaryCandidates(t);
+ await saveFindingAssessment(directory,{findingId:'SECOND',verdict:'defect',note:'Synthetic verified task failure',evidenceRefs:['E']});
+ await saveRepairScope(directory,{findingId:'SECOND'});
+ diagnosis.findings.pop();
+ await replaceDiagnosis(directory,diagnosis);
+ await assert.rejects(savePlan(directory,'AUTOMATIC_REPAIR'),/diagnosis changed after scope selection/);
+ assert.equal((await loadRun(directory)).manifest.plan,null);
+ await assert.rejects(readFile(join(directory,'component-reuse-plan.json')),{code:'ENOENT'});
+});
+
+test('a plan without assessment records still requires the exact authorized diagnosis',async t=>{
+ const {run:{directory}}=await fixture(t);
+ await saveRepairScope(directory);
+ await savePlan(directory,'AUTOMATIC_REPAIR');
+ const diagnosis=JSON.parse(await readFile(join(directory,'diagnosis.json')));
+ for(const change of [{proposal:'A different action for the same ID'},{priority:99}]){
+  const changed=structuredClone(diagnosis);
+  Object.assign(changed.findings[0],change);
+  await replaceDiagnosis(directory,changed);
+  await assert.rejects(verifiedExecutionBrief(await loadRun(directory)),/diagnosis changed after scope selection/);
+ }
 });
 
 test('planning requires confirmation of the selected finding and never executes it',async t=>{

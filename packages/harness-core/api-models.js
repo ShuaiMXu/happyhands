@@ -85,6 +85,34 @@ const SYSTEM = 'You are a read-only reviewer inside the HappyHands harness. You 
 // Opus/Fable/Sonnet 5.x refusals can be rescued server side; other models run without it.
 const FALLBACK_MODELS = new Set(['claude-fable-5-2', 'claude-fable-5-1', 'claude-opus-5-5', 'claude-opus-5', 'claude-sonnet-5-5']);
 
+const isCount = n => Number.isSafeInteger(n) && n >= 0;
+export function validUsage(usage) {
+  return isCount(usage?.input_tokens) && isCount(usage?.output_tokens) &&
+    isCount(usage?.cached_input_tokens) && usage.cached_input_tokens <= usage.input_tokens;
+}
+
+// The Messages API and Claude Code both count cache reads and writes separately.
+// Only the optional cache breakdown can be absent from a complete receipt.
+export function anthropicUsage(usage) {
+  const cached = usage?.cache_read_input_tokens ?? 0;
+  const created = usage?.cache_creation_input_tokens ?? 0;
+  if (![usage?.input_tokens, cached, created].every(isCount)) return null;
+  const value = {input_tokens: usage.input_tokens + cached + created, cached_input_tokens: cached, output_tokens: usage.output_tokens};
+  return validUsage(value) ? value : null;
+}
+
+// One harness invocation can span several tool turns. An incomplete turn makes
+// the entire receipt unknown, even if a later turn supplies complete figures.
+function addUsage(total, turn) {
+  if (!total || !validUsage(turn)) return null;
+  const next = {
+    input_tokens: total.input_tokens + turn.input_tokens,
+    cached_input_tokens: total.cached_input_tokens + turn.cached_input_tokens,
+    output_tokens: total.output_tokens + turn.output_tokens
+  };
+  return validUsage(next) ? next : null;
+}
+
 async function runAnthropic({config, prompt, images, cwd, signal}) {
   const {default: Anthropic} = await import('@anthropic-ai/sdk');
   const client = new Anthropic({...(config.apiKey ? {apiKey: config.apiKey} : {}), ...(config.baseUrl ? {baseURL: config.baseUrl} : {})});
@@ -95,7 +123,7 @@ async function runAnthropic({config, prompt, images, cwd, signal}) {
   }
   content.push({type: 'text', text: prompt});
   const messages = [{role: 'user', content}];
-  const usage = {input_tokens: 0, cached_input_tokens: 0, output_tokens: 0};
+  let usage = {input_tokens: 0, cached_input_tokens: 0, output_tokens: 0};
   const fallback = FALLBACK_MODELS.has(config.model);
   for (let turn = 0; turn < MAX_TURNS; turn++) {
     const message = await client.beta.messages.stream({
@@ -110,10 +138,7 @@ async function runAnthropic({config, prompt, images, cwd, signal}) {
       messages,
       ...(fallback ? {betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default'} : {})
     }, {signal}).finalMessage();
-    const u = message.usage || {};
-    usage.input_tokens += (u.input_tokens || 0) + (u.cache_read_input_tokens || 0) + (u.cache_creation_input_tokens || 0);
-    usage.cached_input_tokens += u.cache_read_input_tokens || 0;
-    usage.output_tokens += u.output_tokens || 0;
+    usage = addUsage(usage, anthropicUsage(message.usage));
     if (message.stop_reason === 'refusal') throw Error(`The model declined the review${message.stop_details?.category ? ` (${message.stop_details.category})` : ''}.`);
     if (message.stop_reason === 'max_tokens') throw Error('The model reached its output limit before finishing.');
     messages.push({role: 'assistant', content: message.content});
@@ -143,7 +168,7 @@ async function runOpenAiCompatible({config, prompt, images, cwd, signal}) {
   content.push({type: 'text', text: prompt});
   const messages = [{role: 'system', content: SYSTEM}, {role: 'user', content}];
   const tools = [{type: 'function', function: {name: READ_FILE.name, description: READ_FILE.description, parameters: READ_FILE.schema}}];
-  const usage = {input_tokens: 0, cached_input_tokens: 0, output_tokens: 0};
+  let usage = {input_tokens: 0, cached_input_tokens: 0, output_tokens: 0};
   for (let turn = 0; turn < MAX_TURNS; turn++) {
     const response = await fetch(config.baseUrl.replace(/\/+$/, '') + '/chat/completions', {
       method: 'POST',
@@ -154,10 +179,11 @@ async function runOpenAiCompatible({config, prompt, images, cwd, signal}) {
     const body = await response.text();
     if (!response.ok) throw Error(`Model API returned HTTP ${response.status}: ${body.slice(0, 1000)}`);
     const data = JSON.parse(body);
-    const u = data.usage || {};
-    usage.input_tokens += u.prompt_tokens || 0;
-    usage.cached_input_tokens += u.prompt_tokens_details?.cached_tokens || 0;
-    usage.output_tokens += u.completion_tokens || 0;
+    usage = addUsage(usage, {
+      input_tokens: data.usage?.prompt_tokens,
+      cached_input_tokens: data.usage?.prompt_tokens_details?.cached_tokens ?? 0,
+      output_tokens: data.usage?.completion_tokens
+    });
     const choice = data.choices?.[0];
     if (!choice?.message) throw Error('Model API returned no message.');
     if (choice.finish_reason === 'length') throw Error('The model reached its output limit before finishing.');

@@ -1,4 +1,5 @@
 import {readContinuationSnapshot} from './continuation-snapshot.js';
+import {anthropicUsage,validUsage} from './api-models.js';
 import {mkdir,realpath,writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {randomUUID} from 'node:crypto';
@@ -113,6 +114,7 @@ export async function reserveReviewCall(directory,{key,stage,policy,deduplicate=
   const totals=summarizeReviewCosts(record),limits=record.policy;
   if(record.calls.some(call=>call.outcome==='uncertain'&&!call.reconciliation))throw Error('A failed model call has uncertain execution; reconcile its receipt before retrying.');
   const prior=record.calls.filter(call=>call.key===key).at(-1);
+  if(prior?.diagnosisBatchHash)throw Error('Completed diagnosis batch is missing from recovery. Restore its saved output before spending again.');
   if(!deduplicate&&prior?.outcome==='completed'&&!retryReason?.trim())throw Error('This identical model request already completed; use bound recovery or provide an explicit retry reason before another paid call.');
   if(deduplicate&&prior?.outcome==='completed')throw Error('This model call completed but its reusable result is missing; recover the original output instead of duplicating it.');
   if(prior&&prior.state!=='reserved'&&prior.outcome!=='completed'&&!retryReason?.trim())throw Error('Retrying a failed model call requires an explicit retry reason.');
@@ -124,14 +126,25 @@ export async function reserveReviewCall(directory,{key,stage,policy,deduplicate=
   const call={id:randomUUID(),key,stage,...(modelIdentity?{modelIdentity}:{}),...(retryReason?{retryReason}:{}),state:'reserved',ownerPid:process.pid,reservedAt:new Date().toISOString()};record.calls.push(call);await persist(run,record,{reserveSettlement:true});return call.id;
  });
 }
-export async function settleReviewCall(directory,id,{usage=null,outcome='completed',error=null}={}){
+export async function settleReviewCall(directory,id,{usage=null,outcome='completed',error=null,diagnosisBatchHash}={}){
  if(usage&&!validUsage(usage))throw Error('Invalid measured review usage.');
  if(!['completed','failed','uncertain'].includes(outcome)||error!==null&&(typeof error!=='string'||error.length>2000))throw Error('Invalid bounded model settlement outcome or error.');
  usage=usage?Object.fromEntries(['input_tokens','cached_input_tokens','output_tokens'].map(key=>[key,usage[key]])):null;
  if(outcome==='failed'&&!usage)outcome='uncertain';
- return withRunLock(directory,async()=>{const run=await loadRun(directory),record=await readReviewCosts(directory);const call=record?.calls.find(item=>item.id===id);if(!call||call.state!=='reserved'||call.reconciliation)throw Error('Model call reservation is absent or already settled.');Object.assign(call,{state:'settled',settledAt:new Date().toISOString(),usage,outcome,error});await persist(run,record);return summarizeReviewCosts(record);});
+ return withRunLock(directory,async()=>{
+  const run=await loadRun(directory),record=await readReviewCosts(directory);
+  const call=record?.calls.find(item=>item.id===id);
+  if(!call||call.state!=='reserved'||call.reconciliation)throw Error('Model call reservation is absent or already settled.');
+  if(diagnosisBatchHash!==undefined){
+   if(outcome!=='completed'||!call.stage.startsWith('diagnosis:batch-')||!/^[a-f0-9]{64}$/.test(diagnosisBatchHash))throw Error('Invalid diagnosis batch settlement.');
+   call.diagnosisBatchHash=diagnosisBatchHash;
+  }
+  Object.assign(call,{state:'settled',settledAt:new Date().toISOString(),usage,outcome,error});
+  await persist(run,record);
+  return summarizeReviewCosts(record);
+ });
 }
-export const validUsage=value=>value&&['input_tokens','cached_input_tokens','output_tokens'].every(k=>Number.isSafeInteger(value[k])&&value[k]>=0)&&value.cached_input_tokens<=value.input_tokens;
+export {validUsage};
 // Codex exec: one terminal turn.completed summary. Different terminal summaries
 // are ambiguous; do not sum potentially cumulative usage or treat truncation as zero.
 export function reviewUsageCollector(){
@@ -144,12 +157,9 @@ export function reviewUsageCollector(){
     if (detectBase64ImageInText(text)) base64TextLeak = true;
     try {
       const event = JSON.parse(text);
-      if (event.type === 'result' && event.subtype === 'success' && event.usage) {
-        const u = event.usage;
-        const cached = Number(u.cache_read_input_tokens || 0);
-        const input = Number(u.input_tokens || 0) + cached + Number(u.cache_creation_input_tokens || 0);
-        const normalized = { input_tokens: input, cached_input_tokens: cached, output_tokens: Number(u.output_tokens || 0) };
-        if (!validUsage(normalized)) { invalid = true; return; }
+      if (event.type === 'result' && event.subtype === 'success') {
+        const normalized = anthropicUsage(event.usage);
+        if (!normalized) { invalid = true; return; }
         summaries.set(JSON.stringify(normalized), normalized);
         return;
       }
@@ -201,7 +211,11 @@ export function reviewUsageCollector(){
 }
 export async function reviewCostReport(directory){
  const stored=await readReviewCosts(directory),record=stored||await initialCosts(await loadRun(directory));
- return {status:stored?'measured':record.baseline.unmeasuredHistory?'unmeasured-history':'not-started',scope:'Model attempts across diagnosis, execute and visual-review recorded by review-costs@1; external uninstrumented calls are not measured.',assurance:{calls:'Reservation ceiling; attempts are not refunded.',tokens:'Observed stop-before-next-call thresholds, not a per-call hard maximum.'},policy:record.policy,totals:summarizeReviewCosts(record),byStage:summarizeCostsByStage(record),pending:record.calls.filter(call=>call.state==='reserved'&&!call.reconciliation),uncertain:record.calls.filter(call=>call.outcome==='uncertain'&&!call.reconciliation),policyChanges:record.policyChanges};
+ const totals=summarizeReviewCosts(record);
+ const status=totals.unmeasuredHistory?'unmeasured-history':totals.unknownUsage?'unknown-usage':
+  totals.pending?'pending':totals.calls?'measured':'not-started';
+ const unmeasured=record.calls.filter(call=>call.outcome==='completed'&&!call.usage&&!call.reconciliation).map(({id,stage})=>({id,stage}));
+ return {status,scope:'Model attempts across diagnosis, execute and visual-review recorded by review-costs@1; external uninstrumented calls are not measured.',assurance:{calls:'Reservation ceiling; attempts are not refunded.',tokens:'Observed stop-before-next-call thresholds, not a per-call hard maximum.'},policy:record.policy,totals,byStage:summarizeCostsByStage(record),pending:record.calls.filter(call=>call.state==='reserved'&&!call.reconciliation),uncertain:record.calls.filter(call=>call.outcome==='uncertain'&&!call.reconciliation),unmeasured,policyChanges:record.policyChanges};
 }
 
 export async function reconcileReviewCall(directory,id,{reason,evidencePath}){
@@ -211,6 +225,7 @@ export async function reconcileReviewCall(directory,id,{reason,evidencePath}){
  if(receipt.execution==='not-started'&&Object.values(receipt.usage).some(n=>n!==0))throw Error('A not-started receipt must contain zero usage.');
  return withRunLock(directory,async()=>{const run=await loadRun(directory),record=await readReviewCosts(directory),call=record?.calls.find(call=>call.id===id);
  if(!call||call.reconciliation||!(call.state==='reserved'||!call.usage))throw Error('Only unresolved calls can be reconciled once.');
+ if(call.outcome==='completed'&&receipt.execution!=='completed')throw Error('Completed model calls require a completed provider receipt.');
  if(call.state==='reserved'){let active=true;try{process.kill(call.ownerPid,0);}catch(error){if(error.code==='ESRCH')active=false;}if(active)throw Error('The pending model owner is still active or cannot be proven stopped.');}
  if(!(await readVerificationFile(directory,evidencePath,256*1024)).equals(bytes))throw Error('Provider receipt changed.');
  call.reconciliation={at:new Date().toISOString(),reason,evidencePath,evidenceHash:verificationHash(bytes),execution:receipt.execution,usage:receipt.usage,authority:'operator-supplied-provider-receipt-not-machine-certified'};await persist(run,record);return summarizeReviewCosts(record);});

@@ -39,6 +39,44 @@ test('unknown usage and exhausted token thresholds block the next call instead o
  const a=await fixture(t);await configureReviewCosts(a.directory,{maxInputTokens:100},'Measured limit');const id=await reserveReviewCall(a.directory,{key,stage:'regional'});await settleReviewCall(a.directory,id);await assert.rejects(reserveReviewCall(a.directory,{key:'2'.repeat(64),stage:'cross'}),/unknown/);
  const b=await fixture(t);await configureReviewCosts(b.directory,{maxInputTokens:100},'Measured limit');const other=await reserveReviewCall(b.directory,{key,stage:'regional'});await settleReviewCall(b.directory,other,{usage:measured});await assert.rejects(reserveReviewCall(b.directory,{key:'2'.repeat(64),stage:'cross'}),/token budget/);
 });
+
+test('Claude Code execution distinguishes missing counts from measured zero and includes cache writes', () => {
+  const parse = usage => {
+    const collector = reviewUsageCollector();
+    collector.push(JSON.stringify({type: 'result', subtype: 'success', usage}));
+    return collector.finish();
+  };
+  for (const usage of [undefined, {}, {input_tokens: 1}, {output_tokens: 0}, {input_tokens: 0, output_tokens: null},
+    {input_tokens: 2, output_tokens: 0, cache_creation_input_tokens: -1}, {input_tokens: '0', output_tokens: 2}]) {
+    assert.equal(parse(usage), null);
+  }
+  assert.deepEqual(parse({input_tokens: 0, output_tokens: 0}), {input_tokens: 0, cached_input_tokens: 0, output_tokens: 0});
+  assert.deepEqual(parse({input_tokens: 16, output_tokens: 10, cache_read_input_tokens: 80, cache_creation_input_tokens: 4}), measured);
+});
+
+test('unknown receipt exposes a reconcilable ID, and only a completed receipt restores a completed call', async t => {
+  const {directory} = await fixture(t);
+  const id = await reserveReviewCall(directory, {key, stage: 'diagnosis', policy: {maxOutputTokens: 1}});
+  await settleReviewCall(directory, id);
+  assert.deepEqual((await reviewCostReport(directory)).unmeasured, [{id, stage: 'diagnosis'}]);
+  const next = () => reserveReviewCall(directory, {key: '2'.repeat(64), stage: 'cross'});
+  await assert.rejects(next(), /usage is unknown/);
+  const usage = {input_tokens: 0, cached_input_tokens: 0, output_tokens: 0};
+  const reconcile = async execution => {
+    const evidencePath = 'receipt.json';
+    await writeFile(join(directory, evidencePath), JSON.stringify({callId: id, execution, usage, providerReceipt: 'Synthetic receipt'}));
+    return reconcileReviewCall(directory, id, {reason: 'Test reconciliation', evidencePath});
+  };
+  await assert.rejects(reconcile('not-started'), /completed provider receipt/);
+  await reconcile('completed');
+  const report = await reviewCostReport(directory);
+  assert.equal(report.status, 'measured');
+  assert.equal(report.totals.unknownUsage, 0);
+  assert.deepEqual(report.unmeasured, []);
+  const nextId = await next();
+  await settleReviewCall(directory, nextId, {usage});
+  assert.equal((await reviewCostReport(directory)).totals.calls, 2);
+});
 test('uncertain execution requires a bound receipt, preserves the original record and rejects receipt tampering',async t=>{
  const {directory}=await fixture(t);const id=await reserveReviewCall(directory,{key,stage:'regional'});await settleReviewCall(directory,id,{outcome:'uncertain'});await assert.rejects(reserveReviewCall(directory,{key,stage:'regional',retryReason:'Retry'}),/uncertain/);
  const receipt={callId:id,execution:'not-started',usage:{input_tokens:0,cached_input_tokens:0,output_tokens:0},providerReceipt:'Synthetic test receipt; not actual provider execution evidence'};await writeFile(join(directory,'receipt.json'),JSON.stringify(receipt));

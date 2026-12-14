@@ -1,3 +1,4 @@
+import {readReviewBatch,saveReviewBatch} from './review-batch-cache.js';
 import {buildDiagnosisReadingPlan} from '../skill-core/guidance-reading-plan.js';
 import {experienceFor,experienceGuidanceProfile,stageLocalMethods} from './experience-orchestration.js';
 import {remediationDefinition,remediationProfile,methodReviewPrompt,assertMethodChecks} from './remediation.js';
@@ -95,7 +96,7 @@ Cite all assigned originals in screenshotRefs. Each finding needs its own eviden
 
 // Every bounded read-only session must account for its own originals. The
 // aggregate is publishable only when every batch succeeds against the same inputs.
-async function diagnoseBatch(run,diagnosis,entries,{cwd,generate,signal,language,batchIndex,batchCount,totalOriginals,shared,costPolicy,trackCosts=false,modelIdentity=null,retryReason}){
+async function prepareBatch(run,diagnosis,entries,{cwd,generate,signal,language,batchIndex,batchCount,totalOriginals,shared}){
  const session=await mkdtemp(join(cwd,'baseline-'));
  const design=await stageDesignGuidance(session,'review',experienceGuidanceProfile(run));
  const {experience,findingPolicy,ownedUi}=shared;
@@ -140,35 +141,12 @@ async function diagnoseBatch(run,diagnosis,entries,{cwd,generate,signal,language
  const contextBytes=Buffer.byteLength(pretty)<=2*1024*1024?pretty:compact;
  await writeFile(join(session,'context.json'),contextBytes);
  const prompt=baselinePrompt({readingPlan,findingPolicy,method,methodManifest,language,originalRefs,batchIndex,batchCount});
- await writeFile(join(session,'prompt.txt'),prompt);let events='';
- const callKey=hash(encode({phase:'diagnosis',runId:run.manifest.id,batchIndex,batchCount,contextHash:hash(contextBytes),promptHash:hash(prompt),originals:originals.map(o=>({ref:o.reference,sha256:o.sha256}))}));
- const shouldReserve=Boolean(trackCosts || costPolicy !== undefined || (await loadRun(run.directory)).manifest.reviewCosts);
- const usageCollector=reviewUsageCollector();
- let callId=null,failure=null;
- if(shouldReserve){
-  callId=await reserveReviewCall(run.directory,{key:callKey,stage:`diagnosis:batch-${batchIndex+1}`,policy:costPolicy,modelIdentity,retryReason});
- }
- try{
-  await generate(process.env.WORKBENCH_CODEX||'codex',[...args,'--','-'],{cwd:session,input:prompt,signal,onOutput:(chunk,stream)=>{
-   if(stream!=='stderr')usageCollector.push(chunk);
-   events=(events+chunk).slice(-4*1024*1024);
-  }});
- }catch(error){
-  failure=error;throw error;
- }finally{
-  const measured=usageCollector.finish();
-  await writeFile(join(session,'events.jsonl'),events);
-  if(callId){
-   await settleReviewCall(run.directory,callId,{usage:measured,outcome:failure?(measured?'failed':'uncertain'):'completed',error:failure?String(failure.message).slice(0,2000):null});
-  }else if(measured&&!failure){
-   const recordedId=await reserveReviewCall(run.directory,{key:callKey,stage:`diagnosis:batch-${batchIndex+1}`,modelIdentity});
-   await settleReviewCall(run.directory,recordedId,{usage:measured,outcome:'completed'});
-  }
- }
- if(usageCollector.hasBase64TextLeak()){
-  throw Error('Diagnosis event stream contained base64-encoded PNG bytes in plain text; inspect image input adapter configuration.');
- }
+ await writeFile(join(session,'prompt.txt'),prompt);
+ const command=process.env.WORKBENCH_CODEX||'codex',argv=[...args,'--','-'];
+ // Resolve image support and pin the actual model before reserving a paid call.
  signal.throwIfAborted();
+ const invoke=generate.prepare?await generate.prepare(command,argv):options=>generate(command,argv,options);
+ const callKey=hash(encode({phase:'diagnosis',runId:run.manifest.id,batchIndex,batchCount,contextHash:hash(contextBytes),promptHash:hash(prompt),originals:originals.map(o=>({ref:o.reference,sha256:o.sha256}))}));
  const verifyInputs=async()=>{
   await verifyDesignGuidanceSnapshot(session,design);
   await verifyProjectSources();
@@ -182,23 +160,86 @@ async function diagnoseBatch(run,diagnosis,entries,{cwd,generate,signal,language
   for(const original of originals)if(hash(await readVerificationFile(run.directory,original.reference,24*1024*1024))!==original.sha256||hash(await readVerificationFile(session,original.reference,24*1024*1024))!==original.sha256)throw Error('Baseline original changed during diagnosis.');
   if(await readFile(join(session,'context.json'),'utf8')!==contextBytes||await readFile(join(session,indexPath),'utf8')!==indexBytes||await readFile(join(session,'prompt.txt'),'utf8')!==prompt)throw Error('Baseline model input changed.');
  };
- await verifyInputs();
- const rawOutput=await readVerificationFile(session,'result.json',1024*1024);
- const parsed=assertBaselineResult(JSON.parse(rawOutput),originals.map(item=>item.reference));
- if(method){
-  assertMethodChecks(parsed.methodChecks,method.contract.rules.map(rule=>rule.id),methodManifest,parsed.status);
-  // Inspection completion is not a quality pass. Keep all unknown method rows;
-  // admission still requires concrete defect evidence, and final QA still rejects
-  // every unresolved applicable row. Unknown unrelated behavior must not hide a
-  // reproduced, evidence-backed defect from the scoped repair workflow.
+ const input={callKey,indexHash:hash(indexBytes),design:design.metadata.bundleHash,local:local.sha256};
+ return {session,batchIndex,input,invoke,prompt,verifyInputs,validate};
+
+ function validate(rawOutput){
+  const parsed=assertBaselineResult(JSON.parse(rawOutput),originals.map(item=>item.reference));
+  if(method){
+   assertMethodChecks(parsed.methodChecks,method.contract.rules.map(rule=>rule.id),methodManifest,parsed.status);
+   // Inspection completion is not a quality pass. Keep all unknown method rows;
+   // admission still requires concrete defect evidence, and final QA still rejects
+   // every unresolved applicable row. Unknown unrelated behavior must not hide a
+   // reproduced, evidence-backed defect from the scoped repair workflow.
+  }
+  const result=admitModelFindings(parsed,{catalog,ownedUi});
+  const assignment={surface:readingPlan.surface,depth:readingPlan.depth,topics:readingPlan.selectedTopics||[],methods:readingPlan.groups.flatMap(group=>group.mustRead)};
+  return {verifyInputs,record:{assignment,findingPolicy:{version:FINDING_POLICY_VERSION,hash:hash(findingPolicy)},rawOutputHash:hash(rawOutput),skillReferences:[...new Set(result.findings.flatMap(item=>item.findingBasis.skillRefs.map(ref=>ref.path)))].map(path=>({path,sha256:hash(catalog.find(file=>file.path===path).content)})),contextHash:hash(contextBytes),promptHash:hash(prompt),designGuidance:design.metadata,originals,result}};
  }
- const result=admitModelFindings(parsed,{catalog,ownedUi});
- const assignment={surface:readingPlan.surface,depth:readingPlan.depth,topics:readingPlan.selectedTopics||[],methods:readingPlan.groups.flatMap(group=>group.mustRead)};
- return {verifyInputs,record:{assignment,findingPolicy:{version:FINDING_POLICY_VERSION,hash:hash(findingPolicy)},rawOutputHash:hash(rawOutput),skillReferences:[...new Set(result.findings.flatMap(item=>item.findingBasis.skillRefs.map(ref=>ref.path)))].map(path=>({path,sha256:hash(catalog.find(file=>file.path===path).content)})),contextHash:hash(contextBytes),promptHash:hash(prompt),designGuidance:design.metadata,originals,result}};
+}
+
+async function callModel(run,batch,{signal,costPolicy,trackCosts,modelIdentity,retryReason,cacheable}){
+ const {session,batchIndex,callKey,invoke,prompt}=batch;
+ signal.throwIfAborted();
+ const shouldReserve=Boolean(trackCosts || costPolicy !== undefined || (await loadRun(run.directory)).manifest.reviewCosts);
+ const usageCollector=reviewUsageCollector();
+ let events='';
+ let callId=null,failure=null,diagnosisBatchHash,checked,raw;
+ if(shouldReserve){
+  callId=await reserveReviewCall(run.directory,{key:callKey,stage:`diagnosis:batch-${batchIndex+1}`,policy:costPolicy,modelIdentity,retryReason});
+ }
+ try{
+  try{
+   await invoke({cwd:session,input:prompt,signal,onOutput:(chunk,stream)=>{
+    if(stream!=='stderr')usageCollector.push(chunk);
+    events=(events+chunk).slice(-4*1024*1024);
+   }});
+  }catch(error){
+   failure=error;throw error;
+  }
+  if(usageCollector.hasBase64TextLeak())throw Error('Diagnosis event stream contained base64-encoded PNG bytes in plain text; inspect image input adapter configuration.');
+  signal.throwIfAborted();
+  await batch.verifyInputs();
+  raw=await readVerificationFile(session,'result.json',1024*1024);
+  checked=batch.validate(raw);
+  if(cacheable&&checked.record.result.status==='complete')diagnosisBatchHash=hash(raw);
+ }finally{
+  const measured=usageCollector.finish();
+  await writeFile(join(session,'events.jsonl'),events);
+  if(callId){
+   await settleReviewCall(run.directory,callId,{usage:measured,diagnosisBatchHash,outcome:failure?(measured?'failed':'uncertain'):'completed',error:failure?String(failure.message).slice(0,2000):null});
+  }else if(measured&&!failure){
+   callId=await reserveReviewCall(run.directory,{key:callKey,stage:`diagnosis:batch-${batchIndex+1}`,modelIdentity});
+   await settleReviewCall(run.directory,callId,{usage:measured,diagnosisBatchHash,outcome:'completed'});
+  }
+ }
+ if(diagnosisBatchHash&&callId)await saveReviewBatch(run.directory,callKey,raw.toString('utf8'),callId);
+ return checked;
+}
+
+// Only the raw output is reused. All evidence, citations and result checks run
+// again. Changing any input across the set invalidates the whole partial review.
+async function bindBatches(run,prepared,{baseBinding,generate,modelIdentity,previousCompleteHash}){
+ const model=prepared[0].invoke.model || modelIdentity?.model;
+ const cacheable=prepared.length>1 && model && model!=='CLI-default-unresolved';
+ let planHash;
+ if(cacheable){
+  if(prepared.some(b=>(b.invoke.model||modelIdentity?.model)!==model))throw Error('Model changed between diagnosis batches.');
+  const runtime=await generate.runtimeIdentity?.(model) || {...modelIdentity,model};
+  planHash=hash(encode({version:'diagnosis-batches@1',baseBinding,previousCompleteHash,runtime,inputs:prepared.map(b=>b.input)}));
+  modelIdentity={...modelIdentity,model,runtimeHash:hash(encode(runtime))};
+ }
+ for(const batch of prepared){
+  batch.callKey=planHash?hash(encode({planHash,index:batch.batchIndex})):batch.input.callKey;
+  if(planHash && run.manifest.reviewBatchResults?.[batch.callKey]){
+   batch.cached=await readReviewBatch(run.directory,batch.callKey,{completedStage:`diagnosis:batch-${batch.batchIndex+1}`});
+  }
+ }
+ return {cacheable,modelIdentity};
 }
 
 // Model candidates never confirm findings, approve Foundation, or accept changes.
-export async function diagnoseBaseline(directory,diagnosis,{cwd,generate,signal=new AbortController().signal,language='zh',onProgress,costPolicy,maxModelCalls,preflightOnly=false,trackCosts=false,modelIdentity=null,retryReason}={}){
+export async function diagnoseBaseline(directory,diagnosis,{cwd,generate,signal=new AbortController().signal,language='zh',onProgress,costPolicy,maxModelCalls,preflightOnly=false,trackCosts=false,modelIdentity=null,retryReason,previousCompleteHash=null}={}){
  if(costPolicy!==undefined)assertCostPolicy(costPolicy);
  const run=await loadRun(directory);
  if(run.manifest.confirmation||run.manifest.plan||run.manifest.execution)throw Error('Start a fresh review before changing a confirmed diagnosis.');
@@ -209,7 +250,7 @@ export async function diagnoseBaseline(directory,diagnosis,{cwd,generate,signal=
  const batchCount=Math.ceil(entries.length/MAX_BATCH_ORIGINALS);
  if(maxModelCalls!==undefined){
   if(!Number.isSafeInteger(maxModelCalls)||maxModelCalls<0)throw Error('maxModelCalls must be a nonnegative safe integer.');
-  if(!preflightOnly&&batchCount>maxModelCalls)throw Error(`Diagnosis call budget exceeded: ${batchCount} planned batch(es), ${maxModelCalls} allowed.`);
+  if(!preflightOnly&&batchCount>maxModelCalls&&!(batchCount>1&&run.manifest.reviewBatchResults))throw Error(`Diagnosis call budget exceeded: ${batchCount} planned batch(es), ${maxModelCalls} allowed.`);
  }
  const baseBinding=binding(run);await mkdir(cwd,{recursive:true});
  if(preflightOnly){
@@ -249,10 +290,28 @@ export async function diagnoseBaseline(directory,diagnosis,{cwd,generate,signal=
   ownedUi:remediation?.profile.profile==='happyhands'||(run.manifest.onboarding?.repository?.root||'').replaceAll('\\','/').replace(/\/$/,'').toLowerCase()===fileURLToPath(new URL('../../',import.meta.url)).replaceAll('\\','/').replace(/\/$/,'').toLowerCase(),
   designSystem:await designSystemContext(run),projectMemory:await projectMemoryForReview(run),selectedDesignSources:await designSourceContext(run)
  };
- const completed=[];
+ const prepared=[];
  for(let index=0;index<batchCount;index++){
-  signal.throwIfAborted();await onProgress?.({batchIndex:index+1,batchCount,originalCount:entries.length});
-  completed.push(await diagnoseBatch(run,diagnosis,entries.slice(index*MAX_BATCH_ORIGINALS,(index+1)*MAX_BATCH_ORIGINALS),{cwd,generate,signal,language,batchIndex:index,batchCount,totalOriginals:entries.length,shared,costPolicy:index===0?costPolicy:undefined,trackCosts,modelIdentity,retryReason}));
+  signal.throwIfAborted();
+  prepared.push(await prepareBatch(run,diagnosis,entries.slice(index*MAX_BATCH_ORIGINALS,(index+1)*MAX_BATCH_ORIGINALS),{cwd,generate,signal,language,batchIndex:index,batchCount,totalOriginals:entries.length,shared}));
+ }
+ const bound=await bindBatches(run,prepared,{baseBinding,generate,modelIdentity,previousCompleteHash});
+ const plannedCalls=prepared.filter(batch=>!batch.cached).length;
+ if(maxModelCalls!==undefined&&plannedCalls>maxModelCalls)throw Error(`Diagnosis call budget exceeded: ${plannedCalls} planned batch(es), ${maxModelCalls} allowed.`);
+ const completed=[];
+ for(const batch of prepared){
+  signal.throwIfAborted();
+  const {session,batchIndex,cached,callKey}=batch;
+  await onProgress?.({batchIndex:batchIndex+1,batchCount,originalCount:entries.length,reused:!!cached});
+  if(batchIndex>0||cached)await batch.verifyInputs();
+  if(cached){
+   await writeFile(join(session,'result.json'),cached.rawResult,{flag:'wx'});
+   await writeFile(join(session,'batch-reuse.json'),encode({key:callKey,callId:cached.callId}));
+   completed.push(batch.validate(Buffer.from(cached.rawResult)));
+  }else{
+   completed.push(await callModel(run,batch,{signal,costPolicy,trackCosts,...bound,retryReason}));
+   costPolicy=undefined;
+  }
  }
  signal.throwIfAborted();
  if(JSON.stringify(await designSourceContext(await loadRun(directory)))!==JSON.stringify(shared.selectedDesignSources))throw Error('Selected design sources changed during diagnosis.');

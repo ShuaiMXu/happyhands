@@ -1,4 +1,6 @@
 import {execFile} from 'node:child_process';
+import {createReadStream} from 'node:fs';
+import {createHash} from 'node:crypto';
 import {promisify} from 'node:util';
 import {readFile,realpath} from 'node:fs/promises';
 import {homedir} from 'node:os';
@@ -26,10 +28,11 @@ export async function reviewRuntimeIdentity(model,directory,agent='codex'){
  if(!model)throw Error('Batch recovery requires an explicit --model identity.');
  // An API adapter has no binary or local config; its identity is provider, endpoint and model. The key is never hashed.
  const {builtInApiConfig,declaredApiConfig}=await import('./api-models.js');
- const api=builtInApiConfig(agent)||(['codex','claude-code'].includes(agent)?null:declaredApiConfig(await import('./agents.js').then(m=>m.customAgent(agent))));
- if(api)return {model,agent,provider:api.provider,baseUrl:api.baseUrl||null,visionModels:api.visionModels||[]};
- const command=agent==='codex'?(process.env.WORKBENCH_CODEX||'codex'):agent==='claude-code'?(process.env.HAPPYHANDS_CLAUDE||'claude'):(await import('./agents.js').then(m=>m.customAgent(agent))).command;
- const version=(await exec(command,['--version'],{timeout:5000,maxBuffer:32768})).stdout.trim();if(!version)throw Error('Cannot verify the review CLI version.');
+ const builtin=builtInApiConfig(agent);
+ const custom=builtin||['codex','claude-code'].includes(agent)?null:await import('./agents.js').then(m=>m.customAgent(agent));
+ const api=builtin||(custom&&declaredApiConfig(custom));
+ if(api)return {model,agent,provider:api.provider,baseUrl:api.baseUrl||null,visionModels:api.visionModels||[],effort:api.effort};
+ const command=agent==='codex'?(process.env.WORKBENCH_CODEX||'codex'):agent==='claude-code'?(process.env.HAPPYHANDS_CLAUDE||'claude'):custom.command;
  // A declared CLI we know nothing about still binds the repository's own
  // instruction files, so editing them invalidates reuse.
  const layout=AGENT_CONFIG[agent]||{home:()=>null,files:[],local:['AGENTS.md','AGENTS.override.md','CLAUDE.md','.claude/settings.json']};
@@ -42,8 +45,23 @@ export async function reviewRuntimeIdentity(model,directory,agent='codex'){
   if(dirname(folder)===folder)break;
  }
  if(home)for(const name of layout.files.slice(1))try{localConfigs.push({path:join(home,name),hash:verificationHash(await readFile(join(home,name)))});}catch(error){if(error.code!=='ENOENT')throw error;}
- let executable=null;for(const folder of (process.env.PATH||'').split(process.platform==='win32'?';':':'))try{executable=await realpath(join(folder,command));break;}catch{}
- if(command.includes('/')||command.includes('\\'))executable=await realpath(command);
+ const folders=command.includes('/')||command.includes('\\')?['']:(process.env.PATH||'').split(process.platform==='win32'?';':':');
+ let executable=null;
+ search: for(const folder of folders)for(const suffix of process.platform==='win32'?['','.exe']:['']){
+  try{executable=await realpath(resolve(folder,command+suffix));break search;}catch{}
+ }
+ let version;
+ if(custom){
+  // A declared launcher need not implement --version. Never start it just to
+  // discover its identity. Bind the binary and the declared model arguments.
+  if(!executable)throw Error('Cannot verify the configured review executable.');
+  const digest=createHash('sha256');
+  for await(const bytes of createReadStream(executable))digest.update(bytes);
+  version=verificationHash({binary:digest.digest('hex'),invocation:custom.model});
+ }else{
+  version=(await exec(command,['--version'],{timeout:5000,maxBuffer:32768})).stdout.trim();
+  if(!version)throw Error('Cannot verify the review CLI version.');
+ }
  const environment=Object.fromEntries(ENVIRONMENT_KEYS.filter(key=>process.env[key]!==undefined).sort().map(key=>[key,process.env[key]]));
  return {model,agent,command,executable,version,localConfigs,configHash:verificationHash(config),environmentHash:verificationHash(environment)};
 }

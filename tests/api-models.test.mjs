@@ -6,6 +6,10 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {readSessionFile, runApiModel, defaultModelAgent} from '../packages/harness-core/api-models.js';
 import {adaptModelLauncher} from '../packages/harness-core/model-adapters.js';
+import {headlessModel} from '../packages/harness-core/headless-models.js';
+import {createRun, saveCapture} from '../packages/harness-core/store.js';
+import {reviewCostReport, readReviewCosts} from '../packages/harness-core/review-costs.js';
+import sample from '../examples/happyclaw-site/experience.json' with {type: 'json'};
 
 // 1x1 transparent PNG.
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=', 'base64');
@@ -91,6 +95,62 @@ test('OpenAI-compatible provider: image parts, read_file tool loop and summed us
   assert.deepEqual(second.body.messages.at(-1), {role: 'tool', tool_call_id: 'c1', content: '{"task":"sign up"}'});
 });
 
+test('OpenAI-compatible token totals require a complete, valid receipt on every turn', async t => {
+  const cwd = await session(t);
+  const full = {prompt_tokens: 7, completion_tokens: 2};
+  const turns = [
+    [undefined], [{}], [{completion_tokens: 0}], [{prompt_tokens: 0}],
+    [{...full, prompt_tokens: null}], [{...full, completion_tokens: '0'}],
+    [{...full, completion_tokens: -1}], [{...full, prompt_tokens: 1.5}],
+    [{...full, prompt_tokens_details: {cached_tokens: 8}}, full],
+    [undefined, full], [full, undefined], [{...full, prompt_tokens: Number.MAX_SAFE_INTEGER}, full]
+  ];
+  const queue = [];
+  const server = await mockServer(t, (_count, _request, response) => {
+    const usage = queue.shift();
+    const message = queue.length
+      ? {role: 'assistant', tool_calls: [{id: 'c1', type: 'function', function: {name: 'read_file', arguments: '{"path":"review-context.json"}'}}]}
+      : {role: 'assistant', content: '{}'};
+    response.end(JSON.stringify({choices: [{message}], usage}));
+  });
+  const run = async receipts => {
+    queue.push(...receipts);
+    const result = await runApiModel({config: {provider: 'openai-compatible', baseUrl: server.url, model: 'fixture'}, prompt: 'Review it.', images: [], cwd});
+    assert.equal(result.text, '{}');
+    return result.usage;
+  };
+  for (const receipts of turns) assert.equal(await run(receipts), null, JSON.stringify(receipts));
+  assert.deepEqual(await run([{prompt_tokens: 0, completion_tokens: 0}]), {input_tokens: 0, cached_input_tokens: 0, output_tokens: 0});
+});
+
+test('missing provider usage retains the diagnosis but blocks another token-budgeted request', async t => {
+  const root = await session(t);
+  const {directory} = await createRun({spec: structuredClone(sample), url: 'http://localhost', outputRoot: root});
+  await mkdir(join(directory, 'before'));
+  const screenshot = 'before/page--desktop.png';
+  await writeFile(join(directory, screenshot), PNG);
+  await saveCapture(directory, 'before', {states: [{stateId: 'page', configurationId: 'desktop', screenshot, width: 1, height: 1}]});
+  const server = await mockServer(t, (_count, _request, response) => {
+    const diagnosis = {status: 'complete', summary: 'Synthetic test only', screenshotRefs: [screenshot], findings: [], limitations: ['Synthetic protocol test only.']};
+    response.end(JSON.stringify({choices: [{finish_reason: 'stop', message: {role: 'assistant', content: JSON.stringify(diagnosis)}}]}));
+  });
+  const env = {HAPPYHANDS_API_BASE_URL: server.url, HAPPYHANDS_API_KEY: 'fixture', HAPPYHANDS_API_VISION_MODELS: 'fixture'};
+  for (const [key, value] of Object.entries(env)) {
+    const old = process.env[key];
+    t.after(() => { if (old === undefined) delete process.env[key]; else process.env[key] = old; });
+    process.env[key] = value;
+  }
+  const options = {directory, phase: 'diagnosis', agent: 'openai', model: 'fixture', costPolicy: {maxInputTokens: 1}};
+  assert.equal((await headlessModel(options)).modelDiagnosis.status, 'complete');
+  await assert.rejects(headlessModel({...options, retryReason: 'Review again within the same limit'}), /usage is unknown/);
+  assert.equal(server.requests.length, 1);
+  const report = await reviewCostReport(directory);
+  assert.equal(report.status, 'unknown-usage');
+  assert.equal(report.totals.unknownUsage, 1);
+  assert.equal(report.byStage.diagnosis.unknownUsage, 1);
+  assert.equal((await readReviewCosts(directory)).calls[0].usage, null);
+});
+
 test('Anthropic provider uses the official SDK: image blocks, caching, fallbacks and the tool loop', async t => {
   const cwd = await session(t);
   const firstPage = 'a'.repeat(60000);
@@ -130,6 +190,21 @@ test('Anthropic provider uses the official SDK: image blocks, caching, fallbacks
   assert.equal(content, firstPage);
   assert.deepEqual(next, {path: 'review-context.json', limit: 1, cursor: 60000});
   assert.deepEqual(await readSessionFile(cwd, next), {content: 'tail', next: null});
+});
+
+test('Anthropic cache reads cannot substitute for an absent input count', async t => {
+  const cwd = await session(t);
+  const server = await mockServer(t, (_count, _request, response) => sse(response, [
+    {type: 'message_start', message: {id: 'msg_1', type: 'message', role: 'assistant', model: 'fixture', content: [], usage: {cache_read_input_tokens: 90, output_tokens: 1}}},
+    {type: 'content_block_start', index: 0, content_block: {type: 'text', text: ''}},
+    {type: 'content_block_delta', index: 0, delta: {type: 'text_delta', text: '{}'}},
+    {type: 'content_block_stop', index: 0},
+    {type: 'message_delta', delta: {stop_reason: 'end_turn', stop_sequence: null}, usage: {output_tokens: 4}},
+    {type: 'message_stop'}
+  ]));
+  const result = await runApiModel({config: {provider: 'anthropic', baseUrl: server.url, apiKey: 'fixture', model: 'fixture'}, prompt: 'Review it.', images: [], cwd});
+  assert.equal(result.text, '{}');
+  assert.equal(result.usage, null);
 });
 
 test('the canonical review request runs over an API end to end and writes the result file', async t => {
