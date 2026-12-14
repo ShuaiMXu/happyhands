@@ -43,17 +43,18 @@ export async function resourceIndex({fetcher=fetch,baseUrl=origin}={}){
  if(response.status!==404){
   const raw=await responseBytes(response,8*1024*1024),catalog=JSON.parse(raw);
   if(catalog.schemaVersion!==1||!Array.isArray(catalog.resources)||catalog.resources.length>20000||!/^[a-f0-9]{64}$/.test(catalog.version||''))throw Error('Invalid unified resource catalog.');
-  const ids=new Set();
-  return catalog.resources.map(row=>{if(!row||typeof row.id!=='string'||ids.has(row.id)||!safe(row.path)||!/^[-a-z0-9]+\//i.test(row.path)||!/^[a-f0-9]{64}$/.test(row.sha256)||typeof row.name!=='string'||!['design-md','system','component','tokens','guideline','collection'].includes(row.type))throw Error('Invalid unified resource record.');ids.add(row.id);return {...row,expectedHash:row.sha256,indexHash:hash(raw),catalogVersion:catalog.version};});
+  const ids=new Set(),indexHash=hash(raw);
+  return catalog.resources.map(row=>{if(!row||typeof row.id!=='string'||ids.has(row.id)||!safe(row.path)||!/^[-a-z0-9]+\//i.test(row.path)||!/^[a-f0-9]{64}$/.test(row.sha256)||typeof row.name!=='string'||!['design-md','system','component','tokens','guideline','collection'].includes(row.type))throw Error('Invalid unified resource record.');ids.add(row.id);return {...row,expectedHash:row.sha256,indexHash,catalogVersion:catalog.version};});
  }
  await response.body?.cancel();
  const paths=['/design-archive/index.json','/design-how/catalog.json','/r/index.json'];
  const bytes=await Promise.all(paths.map(path=>request(path,{fetcher,baseUrl}))),[archive,systems,registry]=bytes.map(bytes=>JSON.parse(bytes));
  if(!Array.isArray(archive)||!Array.isArray(systems.systems)||!Array.isArray(registry.items))throw Error('Invalid resource index shape.');
+ const [archiveHash,systemsHash,registryHash]=bytes.map(hash);
  const rows=[
-  ...archive.filter(row=>safe(row.slug)&&!row.slug.includes('/')).map(row=>({id:'design-md:'+row.slug,name:row.name,type:'design-md',summary:row.north_star||'',tags:[row.industry,...(row.styles||[]),...(row.types||[])],path:'design-archive/'+row.slug+'/design.md',expectedHash:row.sha256,indexHash:hash(bytes[0]),source:row.page_url||row.site_url,stack:'reference-only',license:'Check original source; indexing is not a license grant.'})),
-  ...systems.systems.filter(row=>safe(row.id)&&!row.id.includes('/')).map(row=>({id:'system:'+row.id,name:row.name,type:'system',summary:row.summary||'',documents:row.documents.filter(doc=>safe(doc.path)).map(doc=>({path:doc.path,title:doc.title,kind:doc.kind})),path:'design-how/'+row.id+'/index.md',indexHash:hash(bytes[1]),source:systems.source,stack:'Check selected component source and dependencies',license:'Check selected source license before reuse.'})),
-  ...registry.items.filter(row=>row.name&&row.registryDependencies?.length===1).map(row=>({id:'component:'+row.name,name:row.title||row.name,type:'component',summary:row.description||'',path:new URL(row.registryDependencies[0],origin).href,indexHash:hash(bytes[2]),source:registry.homepage,stack:'shadcn registry; inspect selected item API and dependencies',license:'Check selected registry item and upstream license.'}))
+  ...archive.filter(row=>safe(row.slug)&&!row.slug.includes('/')).map(row=>({id:'design-md:'+row.slug,name:row.name,type:'design-md',summary:row.north_star||'',tags:[row.industry,...(row.styles||[]),...(row.types||[])],path:'design-archive/'+row.slug+'/design.md',expectedHash:row.sha256,indexHash:archiveHash,source:row.page_url||row.site_url,stack:'reference-only',license:'Check original source; indexing is not a license grant.'})),
+  ...systems.systems.filter(row=>safe(row.id)&&!row.id.includes('/')).map(row=>({id:'system:'+row.id,name:row.name,type:'system',summary:row.summary||'',documents:row.documents.filter(doc=>safe(doc.path)).map(doc=>({path:doc.path,title:doc.title,kind:doc.kind})),path:'design-how/'+row.id+'/index.md',indexHash:systemsHash,source:systems.source,stack:'Check selected component source and dependencies',license:'Check selected source license before reuse.'})),
+  ...registry.items.filter(row=>row.name&&row.registryDependencies?.length===1).map(row=>({id:'component:'+row.name,name:row.title||row.name,type:'component',summary:row.description||'',path:new URL(row.registryDependencies[0],origin).href,indexHash:registryHash,source:registry.homepage,stack:'shadcn registry; inspect selected item API and dependencies',license:'Check selected registry item and upstream license.'}))
  ];
  if(rows.length>10000||new Set(rows.map(row=>row.id)).size!==rows.length)throw Error('Invalid or duplicate resource IDs.');return rows;
 }
