@@ -1,0 +1,25 @@
+tests/reference-resources.test.mjs
+  s_c3a809bd8a1ec1::t_9c8a6f8a4d1a82 6,12,27-48
+packages/harness-core/reference-resources.js
+  s_c3a809bd8a1ec1::t_fc2de513a9e240 46-47,53,55-57
+skills/happyhands/lib/preflight.mjs
+  s_c3a809bd8a1ec1::t_7a1e656adc806d 65,81-84,102-104,132
+tests/doctor.test.mjs
+  s_c3a809bd8a1ec1::t_970b3e0e8da9a2 62-81
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "3307be4d5e1627163a56770acb39534b24d065ee",
+  "prompts": {},
+  "sessions": {
+    "s_c3a809bd8a1ec1": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a1862f-3e9c-7361-a6d6-1894f0493907",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "ShuaiMXu <49175785+ShuaiMXu@users.noreply.github.com>"
+    }
+  }
+}
