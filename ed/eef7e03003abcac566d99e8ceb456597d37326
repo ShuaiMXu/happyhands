@@ -1,0 +1,29 @@
+README.zh-CN.md
+  s_c3a809bd8a1ec1::t_59de33cb88564c 38,44-47,50,54-55,77,97-98
+  s_c3a809bd8a1ec1::t_32f95ab89bc48c 8,26,36,40,42-43,48,52-53,56-57,71,73-75,79,81-86,88-94,102,108,111,114-115,118-128,130,137,140,144
+  s_c3a809bd8a1ec1::t_7ef42587ca980b 59-60,62,64-67,69
+  s_c3a809bd8a1ec1::t_b7a5ab219e7f81 10,19,22,32,34
+  s_c3a809bd8a1ec1::t_0f17e9998d6fbd 95-96
+README.md
+  s_c3a809bd8a1ec1::t_a8eb4194cc7d47 38,44-47,50,77,95
+  s_c3a809bd8a1ec1::t_b7a5ab219e7f81 10,19,22,32,34
+  s_c3a809bd8a1ec1::t_32f95ab89bc48c 8
+  s_c3a809bd8a1ec1::t_7ef42587ca980b 26,36,40,42-43,48,52-57,59-60,62,64-67,69,71,73-75,79,81-86,88-94,97-98,102,108,111,114-115,118-128,130,137,140,144
+  s_c3a809bd8a1ec1::t_ae3dc5a5ea8494 96
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "edeef7e03003abcac566d99e8ceb456597d37326",
+  "prompts": {},
+  "sessions": {
+    "s_c3a809bd8a1ec1": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a1862f-3e9c-7361-a6d6-1894f0493907",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "ShuaiMXu <49175785+ShuaiMXu@users.noreply.github.com>"
+    }
+  }
+}
