@@ -4,7 +4,7 @@ The [CLI](harness.md) and [lightweight Skill](lightweight.md) support local capt
 
 ## Current priorities
 
-See the [1.2.0-rc.5 fixes and remaining checks](verification/candidate-1.2.0-rc.5.zh-CN.md). [Quick review](quick-review.md) is available for read-only assessments.
+See the [1.2.0-rc.6 fixes and remaining checks](verification/candidate-1.2.0-rc.6.zh-CN.md). [Quick review](quick-review.md) is available for read-only assessments.
 
 - [Validate the product review loop with new users](https://github.com/ShuaiMXu/happyhands/issues/7). Follow a real product from installation and first preview through the final report. Include Windows and Ubuntu, an independent Claude Code review, and the [DSH workflow](dsh.md). Record missing capabilities separately from product defects.
 - [Evaluate the design decision](https://github.com/ShuaiMXu/happyhands/issues/26). Compare a task before and after an authorized change. Check whether the user can complete it, whether approved components and tokens were reused, and whether leaving the page unchanged was a better choice.

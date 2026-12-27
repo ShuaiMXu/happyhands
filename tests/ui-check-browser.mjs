@@ -38,6 +38,36 @@ test('compact and full reviews separate local scroll, actual overflow and missin
   assert.equal(pageWidthCheck(await page.evaluate(measureHorizontalLayout)).status,'fail');
 });
 
+test('a zero-width grid title needs review even when the page fits; ignore hidden and decorative text',async t=>{
+  const root=await mkdtemp(join(tmpdir(),'hh-grid-'));
+  t.after(()=>rm(root,{recursive:true,force:true}));
+  const entry=fileURLToPath(new URL('../skills/happyhands/bin/happyhands.mjs',import.meta.url));
+  let fixed=false;
+  const server=createServer((req,res)=>{
+    res.setHeader('content-type','text/html;charset=utf-8');
+    res.end(`<!doctype html><style>
+      section{display:grid;grid-template-columns:160px minmax(0,1fr);overflow-wrap:anywhere}
+      @media(max-width:500px){section{grid-template-columns:minmax(0,1fr) auto}p{grid-column:${fixed?'1/-1':'2'};grid-row:${fixed?'2':'1'}}}
+      aside h3{width:0}
+      </style><main><section><h3>页面宽度</h3><p>${'请核对可见文字和相邻按钮的间距。'.repeat(6)}</p></section>
+      <aside><h3 aria-hidden="true">Decoration</h3><h3 style="opacity:0">Hidden</h3>
+      <h3 style="overflow:hidden">Clipped</h3><h3></h3></aside></main>`);
+  });
+  await new Promise(done=>server.listen(0,'127.0.0.1',done));
+  t.after(()=>server.close());
+  const args=[entry,'ui','--out',root,'--url','http://127.0.0.1:'+server.address().port,'--target','main'];
+  const cli=async(...extra)=>JSON.parse((await promisify(execFile)(process.execPath,[...args,...extra])).stdout);
+  const first=await cli();
+  assert.equal(first.result,'needs-evidence');
+  assert.deepEqual(first.issues.map(x=>[x.viewport,x.id]),[['phone','collapsed-text']]);
+  assert.match(first.issues[0].detail,/h3 的布局宽度为 0 px/);
+  fixed=true;
+  const next=await cli('--before',first.directory);
+  assert.equal(next.modelCalls,0);
+  assert.equal(next.result,'checks-passed');
+  assert.match(await readFile(next.report,'utf8'),/待确认 → 通过/);
+});
+
 test('local UI check compares like states, never auto-edits, and preserves gaps',async t=>{
   const root=await mkdtemp(join(tmpdir(),'hh-ui-'));
   t.after(()=>rm(root,{recursive:true,force:true}));

@@ -40,14 +40,28 @@ function scopeOf(o) {
 function measure(element) {
   const root = document.documentElement, box = element.getBoundingClientRect(), style = getComputedStyle(element);
   const describe = node => node.id ? '#'+node.id : node.tagName.toLowerCase()+(node.classList[0] ? '.'+node.classList[0] : '');
-  const candidates = [...element.querySelectorAll('button,a[href],input,select,textarea,[role=button],img,h1,h2,h3,p,label,pre,code')];
+  const candidates = [...element.querySelectorAll('button,a[href],input,select,textarea,[role=button],img,h1,h2,h3,h4,h5,h6,[role=heading],p,label,pre,code,strong')];
   if(element!==document.body)candidates.unshift(element);
+  const collapsed=[];
   const visible = candidates.slice(0,500).filter(node=>{
     const b=node.getBoundingClientRect();
-    return b.width>0 && b.height>0 && b.top<innerHeight && b.bottom>0 && b.left<innerWidth && b.right>0 &&
-      !node.closest('[hidden],[inert],[aria-hidden="true"]') && node.checkVisibility({checkOpacity:true,checkVisibilityCSS:true});
+    if (b.height<=0 || b.top>=innerHeight || b.bottom<=0 || b.left>=innerWidth || b.right<0 ||
+        node.closest('[hidden],[inert],[aria-hidden="true"]') || !node.checkVisibility({checkOpacity:true,checkVisibilityCSS:true})) return false;
+    // A grid track can collapse to zero while its text still paints over a neighbour.
+    if (b.width===0 && node.textContent.trim() && getComputedStyle(node).overflowX==='visible') {
+      const range=document.createRange();
+      range.selectNodeContents(node);
+      if ([...range.getClientRects()].some(r=>r.width>1 && r.height>1 && r.left<innerWidth && r.right>0 &&
+          r.top<innerHeight && r.bottom>0)) collapsed.push(describe(node));
+    }
+    return b.width>0 && b.right>0;
   });
   const checks = [];
+  if (collapsed.length || visible.some(node=>node.matches('h1,h2,h3,h4,h5,h6,[role=heading],strong,label,p') && node.innerText?.trim())) {
+    checks.push({id:'collapsed-text',label:'文字排版',status:collapsed.length?'needs-evidence':'pass',
+      detail:collapsed.length ? collapsed.slice(0,3).join('、')+' 的布局宽度为 0 px，文字仍占用空间。请核对是否与相邻内容重叠。'
+        : '当前画面内抽查的文字未发现布局宽度为 0 px 的情况。'});
+  }
   if (!element.checkVisibility({checkOpacity:true,checkVisibilityCSS:true}) ||
       (element===document.body && !element.innerText.trim() && !visible.length)) {
     checks.push({id:'content',label:'可见内容',status:'needs-evidence',detail:'未确认有效内容，需检查加载状态或组件可见性。'});
