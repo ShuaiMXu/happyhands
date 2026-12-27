@@ -1,0 +1,69 @@
+{
+  "schemaVersion": "0.1",
+  "name": "happyhands-ui",
+  "version": "1.2.0-rc.4",
+  "sourceRevision": "9f863feaa4013270718f5c3b4135d99d8ae61b23",
+  "sourceDirty": false,
+  "files": [
+    {
+      "path": "bin/happyhands.mjs",
+      "bytes": 3836,
+      "sha256": "6847f8f605fbeca01a7987688ee3c88826e396b63e68bdea00aa5ecb67286f33"
+    },
+    {
+      "path": "lib/install.mjs",
+      "bytes": 4813,
+      "sha256": "e5e1061e7854065bb6bfb3c884fb854da560b668771ee7cafbb78744eb7beeb9"
+    },
+    {
+      "path": "lib/integrity.mjs",
+      "bytes": 2169,
+      "sha256": "9f128c1664e2f8522ae62e081b0edd714e0f965753c02e16ab4eed5aeef2d8ed"
+    },
+    {
+      "path": "LICENSE",
+      "bytes": 1080,
+      "sha256": "6b179f7a24bceec2bb1c7f0b57f7d6d78e4fa8a1b776d7ed6aac9a6c9d7e9510"
+    },
+    {
+      "path": "npm-shrinkwrap.json",
+      "bytes": 839,
+      "sha256": "ce2fd0eee938c5cf3feb12712884e05450a20bcb9cde847e8be03e8021953a94"
+    },
+    {
+      "path": "package.json",
+      "bytes": 253,
+      "sha256": "cb339e03e65940c2c12263cd55a03f4908934e4db9b7aa7085b471ce8f67b12a"
+    },
+    {
+      "path": "packages/harness-core/report-style.js",
+      "bytes": 5384,
+      "sha256": "56b54689bf58ec56f2892cd5c93a66848065813aecd9ea15d25a6836c3ed14a2"
+    },
+    {
+      "path": "packages/harness-core/ui-check.js",
+      "bytes": 11015,
+      "sha256": "5983710ff73aed0ef260db4b8896430ebd89a4b6ef98e57c94f683b9342c078c"
+    },
+    {
+      "path": "packages/harness-core/ui-component.js",
+      "bytes": 4188,
+      "sha256": "951fb5247a5bf48be59c844639d3f7a9c5cae8c0eb519990179a91f42e9ee412"
+    },
+    {
+      "path": "packages/harness-core/ui-dialog.js",
+      "bytes": 12578,
+      "sha256": "49c8f9908f061154b26b2ea1c5394e4bbed7d1cfa65eb755dfcb06b39840bf30"
+    },
+    {
+      "path": "packages/harness-core/ui-report.js",
+      "bytes": 5643,
+      "sha256": "73a40ff8c96c111491fb22b6657898c286d1fe813998eec326ed2273a5c48654"
+    },
+    {
+      "path": "SKILL.md",
+      "bytes": 3156,
+      "sha256": "f2f692b5dfc7b9a153b4abf52a9bcb5a652f93aeeaeb2499fb293064922bd903"
+    }
+  ]
+}
