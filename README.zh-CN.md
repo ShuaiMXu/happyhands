@@ -27,12 +27,12 @@ https://github.com/user-attachments/assets/19607c8f-3fb4-4db5-826e-ff664980dbce
 
 ## 安装
 
-### 本地候选版 1.2.0-rc.4
+### 本地候选版 1.2.0-rc.5
 
 **日常 UI 检查只需一个命令。** 在轻量包目录运行，换成本机预览地址和组件选择器。省略 `--target` 可查看当前页面。需要 Node.js 22.15+ 和 Chrome，使用 Edge 时加 `--browser msedge`。
 
 ```sh
-npx --yes --package=./happyhands-ui-1.2.0-rc.4.tgz happyhands ui --url http://127.0.0.1:3000/ --target "#gallery"
+npx --yes --package=./happyhands-ui-1.2.0-rc.5.tgz happyhands ui --url http://127.0.0.1:3000/ --target "#gallery"
 ```
 
 打开返回的 `report.html` 看桌面和手机原图。需要验证弹窗时，把 `--target "#gallery"` 换为 `--trigger "#open-photo" --dialog "#reader" --image "figure img"`。只指定已确认安全的本地弹窗按钮，工具会分别测试 Esc 和关闭键，检查焦点、返回位置和图片裁切。
@@ -41,12 +41,12 @@ npx --yes --package=./happyhands-ui-1.2.0-rc.4.tgz happyhands ui --url http://12
 
 只问问题时看到证据即可结束。已授权修改时，按项目现有组件和样式做最小改动，沿用同一预览地址和参数，加 `--before 首次结果目录` 对照一次。命令只读取证据，不自动改源码、调用模型或代替人判断设计。
 
-需要安装为 Skill 时，在压缩包目录运行 `npx --yes --package=./happyhands-ui-1.2.0-rc.4.tgz happyhands install --destination ./happyhands-ui`。涉及共享组件的多处使用、写入或独立复核时，使用[完整流程](docs/architecture.md)。原有完整包 `happyhands-lite` 和历史运行记录继续受支持。
+需要安装为 Skill 时，在压缩包目录运行 `npx --yes --package=./happyhands-ui-1.2.0-rc.5.tgz happyhands install --destination ./happyhands-ui`。涉及共享组件的多处使用、写入或独立复核时，使用[完整流程](docs/architecture.md)。原有完整包 `happyhands-lite` 和历史运行记录继续受支持。
 
 <details><summary>完整包按需安装</summary>
 
 ```sh
-npx --yes --package=./happyhands-lite-1.2.0-rc.4.tgz happyhands install --destination ./happyhands-full
+npx --yes --package=./happyhands-lite-1.2.0-rc.5.tgz happyhands install --destination ./happyhands-full
 ```
 
 </details>

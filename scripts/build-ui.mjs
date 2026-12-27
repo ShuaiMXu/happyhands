@@ -33,7 +33,7 @@ async function stage(target){
  await chmod(join(target,'bin/happyhands.mjs'),0o755);
  await writeFile(join(target,'LICENSE'),await source('LICENSE'));
  // Keep the dynamically loaded dialog helper, and never ship unrelated local files.
- for(const file of ['ui-check.js','ui-component.js','ui-dialog.js','ui-report.js','report-style.js'])await writeFile(join(target,core,file),await source(core+'/'+file));
+ for(const file of ['ui-check.js','ui-width.js','ui-component.js','ui-dialog.js','ui-report.js','report-style.js'])await writeFile(join(target,core,file),await source(core+'/'+file));
 
  const files=await Promise.all((await filesUnder(target)).map(async path=>{
   const bytes=await readFile(join(target,path));

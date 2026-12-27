@@ -78,6 +78,8 @@ footer{padding-top:16px;max-width:85ch}
  .pair{grid-template-columns:minmax(0,1fr)}
  .observation{grid-template-columns:minmax(0,1fr) auto;gap:6px 12px}
  .observation div{grid-column:1/-1}
+ .observation>p{grid-column:1/-1;grid-row:2}
+ .observation>strong{grid-column:2;grid-row:1}
  .observation a{grid-column:2;grid-row:1}
  .observation .status{margin:0}
  .observation h3 span{display:block}

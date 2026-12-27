@@ -19,7 +19,7 @@ import {readVerificationFile} from './verification.js';
 import {stageDesignGuidance,verifyDesignGuidanceSnapshot} from '../skill-core/design-guidance.js';
 import {pngDimensions} from './whole-page.js';
 import {assertDiagnosis,compareDiagnosisFindings} from './diagnosis.js';
-import {assertCostPolicy,detectBase64ImageInText,estimateImageInputTokens,estimateTextTokens,readReviewCosts,reserveReviewCall,reviewCostReport,reviewUsageCollector,settleReviewCall} from './review-costs.js';
+import {assertCostPolicy,detectBase64ImageInText,estimateImageInputTokens,estimateTextTokens,readReviewCosts,reserveReviewCall,reviewCostReport,reviewRetryBlocker,reviewUsageCollector,settleReviewCall} from './review-costs.js';
 
 const hash=bytes=>createHash('sha256').update(bytes).digest('hex');
 const encode=value=>JSON.stringify(value,null,2)+'\n';
@@ -228,7 +228,7 @@ async function callModel(run,batch,{signal,costPolicy,trackCosts,modelIdentity,r
 // A shared task, source, runtime or plan change affects all batches. Each
 // isolated session also binds its exact local context, prompt and image bytes.
 // The published aggregate still verifies the entire original capture binding.
-async function bindBatches(run,prepared,{generate,modelIdentity,previousCompleteHash}){
+async function bindBatches(run,prepared,{generate,modelIdentity,previousCompleteHash,retryReason}){
  const model=prepared[0].invoke.model || modelIdentity?.model;
  const cacheable=prepared.length>1 && model && model!=='CLI-default-unresolved';
  let planHash;
@@ -246,10 +246,13 @@ async function bindBatches(run,prepared,{generate,modelIdentity,previousComplete
    batch.validate(Buffer.from(batch.cached.rawResult));
   }
  }
- if(planHash && run.manifest.reviewCosts){
+ if(run.manifest.reviewCosts){
   const {calls}=await readReviewCosts(run.directory);
-  for(const batch of prepared)if(!batch.cached && calls.some(c=>c.key===batch.callKey && c.diagnosisBatchHash))
+  for(const batch of prepared)if(!batch.cached){
+   if(calls.some(c=>c.key===batch.callKey && c.diagnosisBatchHash))
     throw Error('Completed diagnosis batch is missing from recovery. Restore its saved output before spending again.');
+   batch.retryBlocker=reviewRetryBlocker(calls,{key:batch.callKey,retryReason});
+  }
  }
  return {cacheable,modelIdentity};
 }
@@ -314,7 +317,9 @@ export async function diagnoseBaseline(directory,diagnosis,{cwd,generate,signal=
  const visualInput=preflightOnly ? await generate?.visualCapability?.(undefined,cwd)||{status:'unassessed',model:null,source:'direct-launcher'} : null;
  const prepared=[];
  let bound,shared,remediation;
- if(!preflightOnly || (!reuseComplete && canRecover && !['unknown','unsupported'].includes(visualInput.status))){
+ const priorDiagnosis=costs.byStage.diagnosis;
+ const checkRetry=priorDiagnosis && priorDiagnosis.calls>priorDiagnosis.probes;
+ if(!preflightOnly || (!reuseComplete && (canRecover||checkRetry) && !['unknown','unsupported'].includes(visualInput.status))){
   const stageRoot=preflightOnly ? cwd : directory;
   await stageDesignGuidance(stageRoot,'review',experienceGuidanceProfile(run));
   remediation=await remediationDefinition(remediationProfile(run.manifest.onboarding?.config?.designGuidance?.remediation));
@@ -327,7 +332,7 @@ export async function diagnoseBaseline(directory,diagnosis,{cwd,generate,signal=
    signal.throwIfAborted();
    prepared.push(await prepareBatch(run,diagnosis,entries.slice(index*MAX_BATCH_ORIGINALS,(index+1)*MAX_BATCH_ORIGINALS),{cwd,generate,signal,language,batchIndex:index,batchCount,totalOriginals:entries.length,shared,preflightOnly,visualInput}));
   }
-  bound=await bindBatches(run,prepared,{generate,modelIdentity,previousCompleteHash});
+  bound=await bindBatches(run,prepared,{generate,modelIdentity,previousCompleteHash,retryReason});
  }
  const batchesPlanned=Array.from({length:batchCount},(_,index)=>({
   batch:index+1,originals:entries.slice(index*MAX_BATCH_ORIGINALS,(index+1)*MAX_BATCH_ORIGINALS).map(entry=>entry.screenshot),
@@ -336,6 +341,8 @@ export async function diagnoseBaseline(directory,diagnosis,{cwd,generate,signal=
  }));
  const plannedModelCalls=batchesPlanned.filter(b=>!b.reuse).length;
  const budget=callBudget(run,costs,costPolicy,maxModelCalls,plannedModelCalls);
+ for(const batch of prepared)if(batch.retryBlocker)
+  budget.blockers.push(`Diagnosis batch ${batch.batchIndex+1}: ${batch.retryBlocker}`);
  const summary={batchCount,batches:batchesPlanned,plannedModelCalls,potentialModelCalls:batchCount,
    reusableBatches:batchesPlanned.filter(b=>b.reuse).map(b=>b.batch),budget,requestedCostPolicy:costPolicy||null};
  if(preflightOnly){

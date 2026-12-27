@@ -110,6 +110,17 @@ export async function configureReviewCosts(directory,policy,reason){
  assertCostPolicy(policy);if(!reason?.trim()||reason.length>2000)throw Error('Budget changes require a bounded reason.');
  return withRunLock(directory,async()=>{const run=await loadRun(directory);try{await readVerificationFile(directory,'continuation-next.json',256*1024);throw Error('Configure the active successor budget, not its frozen predecessor.');}catch(e){if(e.code!=='ENOENT')throw e;}const record=await readReviewCosts(directory)||await initialCosts(run);if(summarizeReviewCosts(record).pending)throw Error('Settle the pending model call before changing its budget policy.');record.policyChanges.push({at:new Date().toISOString(),previous:record.policy,policy,reason});record.policy={...policy};return persist(run,record);});
 }
+// Planning and the atomic reservation must agree about retries, even if the
+// blocked request is later in a batch sequence.
+export function reviewRetryBlocker(calls,{key,deduplicate=false,retryReason}){
+ const prior=calls.findLast(call=>call.key===key);
+ if(prior?.diagnosisBatchHash)return 'Completed diagnosis batch is missing from recovery. Restore its saved output before spending again.';
+ if(prior?.outcome==='completed'&&deduplicate)return 'This model call completed but its reusable result is missing; recover the original output instead of duplicating it.';
+ if(!prior||prior.state==='reserved'||retryReason?.trim())return null;
+ return prior.outcome==='completed'
+  ?'This identical model request already completed; use bound recovery or provide an explicit retry reason before another paid call.'
+  :'Retrying a failed model call requires an explicit retry reason.';
+}
 export async function reserveReviewCall(directory,{key,stage,policy,deduplicate=false,retryReason,modelIdentity=null,imageCount}){
  if(!/^[a-f0-9]{64}$/.test(key)||!stage?.trim())throw Error('Invalid model call identity.');
  if(imageCount!==undefined&&(!Number.isSafeInteger(imageCount)||imageCount<0))throw Error('Invalid model image count.');
@@ -120,11 +131,8 @@ export async function reserveReviewCall(directory,{key,stage,policy,deduplicate=
   if(policy!==undefined){assertCostPolicy(policy);if((existing||Object.keys(record.policy).length)&&fields.some(key=>record.policy[key]!==policy[key]))throw Error('Budget changes require review-budget with an explicit reason.');if(!existing){record.policy={...policy};record.policyChanges.push({at:new Date().toISOString(),previous:null,policy,reason:'Explicit invocation budget.'});}}
   const totals=summarizeReviewCosts(record),limits=record.policy;
   if(record.calls.some(call=>call.outcome==='uncertain'&&!call.reconciliation))throw Error('A failed model call has uncertain execution; reconcile its receipt before retrying.');
-  const prior=record.calls.filter(call=>call.key===key).at(-1);
-  if(prior?.diagnosisBatchHash)throw Error('Completed diagnosis batch is missing from recovery. Restore its saved output before spending again.');
-  if(!deduplicate&&prior?.outcome==='completed'&&!retryReason?.trim())throw Error('This identical model request already completed; use bound recovery or provide an explicit retry reason before another paid call.');
-  if(deduplicate&&prior?.outcome==='completed')throw Error('This model call completed but its reusable result is missing; recover the original output instead of duplicating it.');
-  if(prior&&prior.state!=='reserved'&&prior.outcome!=='completed'&&!retryReason?.trim())throw Error('Retrying a failed model call requires an explicit retry reason.');
+  const retryBlocker=reviewRetryBlocker(record.calls,{key,deduplicate,retryReason});
+  if(retryBlocker)throw Error(retryBlocker);
   if(record.calls.some(call=>call.key===key&&call.state==='reserved'&&!call.reconciliation)||totals.pending)throw Error('A previous model call is still pending or uncertain; reconcile its execution before spending again.');
   if(limits.maxCalls!==undefined&&totals.calls>=limits.maxCalls)throw Error('Cumulative review call budget exhausted.');
   if(Object.keys(limits).length&&totals.unmeasuredHistory)throw Error('Historical review usage is unmeasured; a complete task budget cannot be claimed.');

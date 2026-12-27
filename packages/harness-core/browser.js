@@ -1,3 +1,4 @@
+import {measureHorizontalLayout} from './ui-width.js';
 import {capturePageSurfaces,verifyPageSurfaces} from './page-surfaces.js';
 import {captureComponentInstance,assertStableComponentInstance} from './component-instance.js';
 import { pngDimensions } from './whole-page.js';
@@ -348,53 +349,8 @@ export async function captureDom(page) {
       const rect = item.getBoundingClientRect(); return rect.width > 0 && rect.height > 0 && rect.top < innerHeight && rect.bottom > 0;
     }).map(item => (item.innerText ?? item.textContent ?? "").trim()).filter(Boolean).slice(0, 40),
     horizontalOverflow: document.documentElement.scrollWidth > innerWidth + 1,
-    // Distinguish a scrollable code block from task content that escapes the
-    // document. Decorations, clipped descendants and an off-screen drawer
-    // alone cannot establish a page-level defect.
-    horizontalLayout: (() => {
-      const root = document.scrollingElement || document.documentElement;
-      const viewport = root.clientWidth, content = root.scrollWidth;
-      const local = [], crossing = [];
-      const sample = document.querySelectorAll('body *');
-      for (let i = 0; i < Math.min(5000, sample.length); i++) {
-        const element = sample[i];
-        if (element.clientWidth < 1 || element.clientHeight < 1) continue;
-        const rect = element.getBoundingClientRect();
-        if (rect.bottom <= 0 || rect.top >= innerHeight || rect.left >= viewport || rect.right <= 0) continue;
-        const style = getComputedStyle(element);
-        if (style.visibility !== 'visible' || style.opacity === '0' || element.closest('[hidden],[inert],[aria-hidden="true"]')) continue;
-        const tag = element.localName;
-        if (['auto','scroll'].includes(style.overflowX) && element.scrollWidth > element.clientWidth + 1) {
-          if (local.length < 5) local.push({tag, viewport:element.clientWidth, content:element.scrollWidth});
-          continue;
-        }
-        if (content <= viewport + 1 || crossing.length >= 5 || window.scrollX !== 0) continue;
-        if (!element.matches('button,a[href],input,select,textarea,h1,h2,h3,p,pre,code,td,th,label,[role="button"]')) continue;
-        let clipped = false;
-        for (let parent = element.parentElement; parent && parent !== root; parent = parent.parentElement) {
-          const css = getComputedStyle(parent);
-          if (css.overflowX !== 'visible' || css.opacity === '0') { clipped = true; break; }
-        }
-        if (clipped) continue;
-          const crosses = box => box.right > viewport + 1 || box.left < -1;
-          const control = element.matches('input,textarea,select,button,a[href],[role="button"]');
-          let evidence = control && crosses(rect) ? rect : null;
-          if (!evidence && style.overflowX === 'visible') {
-            // An oversized paragraph with all glyphs on-screen is not proof
-            // of content loss. Measure actual text, excluding nested scrollers.
-            const range = document.createRange();
-            for (const node of element.childNodes) {
-              if (node.nodeType !== Node.TEXT_NODE || !node.textContent.trim()) continue;
-              range.selectNodeContents(node);
-              evidence = [...range.getClientRects()].find(box => box.bottom > 0 && box.top < innerHeight && crosses(box));
-              if (evidence) break;
-            }
-          }
-          if (evidence) crossing.push({tag, left:Math.round(evidence.left), right:Math.round(evidence.right)});
-      }
-      return {viewport, content, local, crossing};
-    })()
   }));
+  dom.horizontalLayout = await page.evaluate(measureHorizontalLayout);
   dom.accessibility = await captureAccessibility(page);
   return dom;
 }

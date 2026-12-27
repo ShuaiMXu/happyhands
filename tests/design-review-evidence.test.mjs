@@ -23,6 +23,41 @@ function fixture() {
   return {manifest,experience,review,check:(design,changes)=>assertDesignReviewEvidence(manifest,review,experience,design||{},changes)};
 }
 
+test('a design reference needs independent evidence on the improved task, even for a local component',()=>{
+  const {manifest,review,experience,check}=fixture();
+  const system=review.experienceAssessments.find(row=>row.dimension==='design-system');
+  const target=system.screenshotRefs;
+  review.criterionAssessments[0].changedFiles=['components/Button.tsx'];
+  manifest.captures.after.verificationOriginalHashes['after/target.png']='b'.repeat(64);
+  for(const [phase,capture] of Object.entries(manifest.captures)) {
+    capture.states.push({...capture.states[0],stateId:'settings',screenshot:phase+'/settings.png',finalUrl:'http://localhost/settings'});
+  }
+  system.verdict='not-applicable';
+  system.screenshotRefs=[];
+  review.designComparison.verdict='improved';
+  assert.doesNotThrow(()=>check(), 'No selected design basis or shared change.');
+
+  const basis={source:'DESIGN.md',section:'## Scannable data',adopt:'Compare annual amounts together',
+    preserve:'Keep the renewal action visible',avoid:'Extra summary cards'};
+  experience.audit.designBasis.sources=[basis];
+  experience.decision.referenceApplications=[{source:basis.source,application:'Group annual costs',verification:'Compare the two rows'}];
+  assert.throws(()=>check(),/design-system assessment/);
+  system.verdict='pass';
+  for(const refs of [['after/target.png'],['before/settings.png','after/settings.png']]) {
+    system.screenshotRefs=refs;
+    assert.throws(()=>check(),/design-system.*F1/);
+  }
+  system.screenshotRefs=target;
+  system.reason=basis.adopt;
+  assert.throws(()=>check(),/planning statement alone/);
+  system.reason='The extra overview was omitted. Each annual price now sits beside its renewal control.';
+  assert.doesNotThrow(()=>check());
+  review.designComparison.verdict='preserved';
+  system.verdict='not-applicable';
+  system.screenshotRefs=[];
+  assert.doesNotThrow(()=>check(), 'A preserved local repair makes no improvement claim.');
+});
+
 test('unchanged originals need an independently cited, source-bound task interaction and a changed file',async()=>{
   const {manifest,review,check}=fixture();
   assert.doesNotThrow(()=>check(), 'An ordinary repair may preserve the design.');

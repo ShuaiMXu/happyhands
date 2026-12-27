@@ -8,6 +8,35 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath,pathToFileURL} from 'node:url';
 import {chromium} from 'playwright-core';
+import {measureHorizontalLayout,pageWidthCheck} from '../packages/harness-core/ui-width.js';
+import {horizontalReview} from '../packages/harness-core/quick-review.js';
+
+test('compact and full reviews separate local scroll, actual overflow and missing evidence',async t=>{
+  const browser=await chromium.launch({channel:'chrome'});
+  t.after(()=>browser.close());
+  const page=await browser.newPage({viewport:{width:390,height:844},offline:true});
+  const command='<pre style="overflow:auto"><code style="display:block;width:800px">npm install '+'a'.repeat(100)+'</code></pre>';
+  for(const [extra,status] of [
+    ['','pass'],
+    ['<div aria-hidden="true" style="width:620px;height:1px"></div>','needs-evidence'],
+    ['<p style="width:620px">Short</p>','needs-evidence'],
+    ['<div style="opacity:0"><button style="width:620px">Copy</button></div>','needs-evidence'],
+    ['<span>'+'a'.repeat(130)+'</span>','fail'],
+    ['<button style="width:620px">Copy</button>','fail'],
+  ]) {
+    await page.setContent('<!doctype html><h1>Install</h1>'+command+extra);
+    const layout=await page.evaluate(measureHorizontalLayout);
+    const result=pageWidthCheck(layout);
+    assert.equal(result.status,status,JSON.stringify(layout));
+    assert.equal(layout.local[0].tag,'pre');
+    if (status==='pass') assert.match(result.detail,/pre.*800/);
+    const full=horizontalReview({width:390,documentSize:{width:layout.content},
+      dom:{horizontalLayout:layout,horizontalOverflow:layout.content>391}});
+    assert.equal(full.verdict,({pass:'not-issue',fail:'defect'})[status]||status);
+  }
+  await page.locator('button').scrollIntoViewIfNeeded();
+  assert.equal(pageWidthCheck(await page.evaluate(measureHorizontalLayout)).status,'fail');
+});
 
 test('local UI check compares like states, never auto-edits, and preserves gaps',async t=>{
   const root=await mkdtemp(join(tmpdir(),'hh-ui-'));
@@ -46,6 +75,10 @@ test('local UI check compares like states, never auto-edits, and preserves gaps'
   const page=await browser.newPage({offline:true,viewport:{width:320,height:760}});
   await page.goto(pathToFileURL(after.report).href);
   assert.ok(await page.getByText('有问题 → 通过').isVisible());
+  const widthRow=page.locator('#phone .observation').first();
+  assert.ok(await widthRow.locator('h3').isVisible());
+  assert.ok(await widthRow.evaluate(row=>row.querySelector('p').getBoundingClientRect().top >=
+    row.querySelector('strong').getBoundingClientRect().bottom));
   assert.equal(await page.locator('#desktop .observation:visible').count(),0);
   assert.deepEqual(await page.locator('#phone .observation:visible strong').allTextContents(),[
     '有问题 → 通过','待确认 → 通过',
@@ -59,4 +92,6 @@ test('local UI check compares like states, never auto-edits, and preserves gaps'
   await assert.rejects(cli(...args,'--before',first.directory),/Screenshot changed/);
   const missing=await cli('--url',url,'--target','#missing');
   assert.equal(missing.result,'needs-evidence');
+  assert.match(missing.issues[0].detail,/#missing/);
+  assert.equal(writes,0);
 });

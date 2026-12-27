@@ -97,10 +97,12 @@ export function assertDesignReviewEvidence(manifest, review, {audit, decision}, 
     decision.components.some(row => row.consumers.length > 1);
   const comparison = review.designComparison;
   if (full && !comparison) throw Error('Complete design review requires comparison with the original task.');
+  const system = rows.get('design-system');
+  const verifyBasis = comparison?.verdict === 'improved' && audit.designBasis.sources.length > 0;
   const assertions = [...review.criterionAssessments, ...review.experienceAssessments, ...(comparison ? [comparison] : [])];
   const planning = new Set([
     ...[...audit.methods,...decision.methods].flatMap(row => [row.path,row.quote,row.application]),
-    ...audit.designBasis.sources.map(row => row.section),
+    ...audit.designBasis.sources.flatMap(row => verifyBasis ? [row.section,row.adopt,row.preserve,row.avoid] : [row.section]),
     ...decision.referenceApplications.flatMap(row => [row.application,row.verification]),
     decision.chosen, decision.whyBetterForTask, decision.tradeoffs
   ].map(normalize));
@@ -109,21 +111,28 @@ export function assertDesignReviewEvidence(manifest, review, {audit, decision}, 
   }
   const targetKeys = new Set();
   if (comparison) {
+    // Even a skipped design suggestion has a visible alternative. Check that
+    // choice on the task being improved, without requiring adoption.
+    if (verifyBasis && system?.verdict !== 'pass') {
+      throw Error('An improvement with a design basis requires an independent design-system assessment of the result.');
+    }
+    const basisStates = verifyBasis ? citedStates(manifest,system) : null;
     const compared = citedStates(manifest,comparison);
     const task = citedStates(manifest,rows.get('task'));
     const hierarchy = citedStates(manifest,rows.get('hierarchy'));
     const relevant = captureEntries(manifest.captures.before).filter(entry =>
-      compared.has(key(entry)) && task.has(key(entry)) && hierarchy.has(key(entry)));
+      compared.has(key(entry)) && task.has(key(entry)) && hierarchy.has(key(entry)) && (!basisStates || basisStates.has(key(entry))));
     const cited = new Set(captureOriginals({states:relevant}));
     const missing = audit.issues.filter(issue => decision.problemIds.includes(issue.id) && !issue.screenshotRefs.some(ref => cited.has(ref)));
     if (missing.length) {
-      throw Error('Compare the audited task in matched task, hierarchy and design evidence for '+missing.map(row=>row.id).join(', ')+'. An unrelated state cannot establish the outcome.');
+      const evidence = verifyBasis ? 'task, hierarchy, design-system and comparison' : 'task, hierarchy and design';
+      throw Error('Compare the audited task in matched '+evidence+' evidence for '+missing.map(row=>row.id).join(', ')+'. An unrelated state cannot establish the outcome.');
     }
     const anchors = new Set(audit.issues.filter(issue=>decision.problemIds.includes(issue.id)).flatMap(issue=>issue.screenshotRefs));
     for (const entry of relevant) {
       if (captureOriginals({states:[entry]}).some(ref=>anchors.has(ref))) targetKeys.add(key(entry));
     }
   }
-  checkConsumers(manifest,rows.get('design-system'),decision,design,changes);
+  checkConsumers(manifest,system,decision,design,changes);
   if (comparison?.verdict === 'improved') checkImprovement(manifest,review,targetKeys);
 }

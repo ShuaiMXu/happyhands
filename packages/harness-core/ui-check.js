@@ -6,6 +6,7 @@ import {join,resolve} from 'node:path';
 import {chromium} from 'playwright-core';
 import {uiReport} from './ui-report.js';
 import {componentContext} from './ui-component.js';
+import {measureHorizontalLayout,pageWidthCheck} from './ui-width.js';
 
 export const uiHelp = `HappyHands UI
 happyhands ui --url URL [--task TEXT] [--target CSS] [--before DIRECTORY] [--out DIRECTORY]
@@ -39,12 +40,14 @@ function scopeOf(o) {
 function measure(element) {
   const root = document.documentElement, box = element.getBoundingClientRect(), style = getComputedStyle(element);
   const describe = node => node.id ? '#'+node.id : node.tagName.toLowerCase()+(node.classList[0] ? '.'+node.classList[0] : '');
-  const extra = root.scrollWidth - root.clientWidth;
-  const visible = [...element.querySelectorAll('button,a[href],input,select,textarea,[role=button],img,h1,h2,h3,p,label')]
-    .slice(0,500).filter(node=>{const b=node.getBoundingClientRect();return b.width>0 && b.height>0 && b.top<innerHeight && b.bottom>0;});
-  const crossing = extra>1 ? visible.find(node=>node.getBoundingClientRect().right>root.clientWidth+1) : null;
-  const checks = [{id:'width-page',label:'页面宽度',status:extra>1?'fail':'pass',
-    detail:extra>1?'整页超出视口 '+extra+' px。'+(crossing?'可从 '+describe(crossing)+' 开始排查。':'请检查最宽的子元素。'):'页面适配 '+root.clientWidth+' px 视口。'}];
+  const candidates = [...element.querySelectorAll('button,a[href],input,select,textarea,[role=button],img,h1,h2,h3,p,label,pre,code')];
+  if(element!==document.body)candidates.unshift(element);
+  const visible = candidates.slice(0,500).filter(node=>{
+    const b=node.getBoundingClientRect();
+    return b.width>0 && b.height>0 && b.top<innerHeight && b.bottom>0 && b.left<innerWidth && b.right>0 &&
+      !node.closest('[hidden],[inert],[aria-hidden="true"]') && node.checkVisibility({checkOpacity:true,checkVisibilityCSS:true});
+  });
+  const checks = [];
   if (!element.checkVisibility({checkOpacity:true,checkVisibilityCSS:true}) ||
       (element===document.body && !element.innerText.trim() && !visible.length)) {
     checks.push({id:'content',label:'可见内容',status:'needs-evidence',detail:'未确认有效内容，需检查加载状态或组件可见性。'});
@@ -57,10 +60,19 @@ function measure(element) {
   const styles = {尺寸:Math.round(box.width)+' × '+Math.round(box.height),字号:style.fontSize,行高:style.lineHeight,
     内边距:style.padding,圆角:style.borderRadius,文字色:style.color,背景:style.backgroundColor};
   if (element!==document.body) {
-    const clipped = box.left < -1 || box.right > root.clientWidth+1 ||
-      (['hidden','clip'].includes(style.overflowX) && element.scrollWidth > element.clientWidth+1);
+    let outside=box.left < -1 || box.right > root.clientWidth+1;
+    let contained=false;
+    for(let parent=element.parentElement;outside && parent && parent!==root;parent=parent.parentElement){
+      const overflow=getComputedStyle(parent).overflowX;
+      if(overflow==='visible')continue;
+      const bounds=parent.getBoundingClientRect();
+      contained=['auto','scroll'].includes(overflow) && parent.scrollWidth>parent.clientWidth+1 &&
+        bounds.left>=-1 && bounds.right<=root.clientWidth+1;
+      break;
+    }
+    const clipped = (outside&&!contained) || (['hidden','clip'].includes(style.overflowX) && element.scrollWidth > element.clientWidth+1);
     checks.push({id:'bounds',label:'组件边界',status:clipped?'needs-evidence':'pass',
-      detail:clipped?'存在横向裁切或越界，需确认能否访问完整内容。':'组件在视口内，尺寸 '+styles.尺寸+' px。'});
+      detail:clipped?'存在横向裁切或越界，需确认能否访问完整内容。':contained?'组件内容可在局部区域横向滚动。':'组件在视口内，尺寸 '+styles.尺寸+' px。'});
     if (element.matches('button,a[href],input,select,textarea,[role=button]')) {
       const small=box.width<24 || box.height<24;
       checks.push({id:'hit',label:'操作区域',status:small?'needs-evidence':'pass',
@@ -116,13 +128,17 @@ async function inspect(browser,scope,name,dir) {
     }
     row.url=page.url();
     Object.assign(row,await el.evaluate(measure));
+    row.checks.unshift(pageWidthCheck(await page.evaluate(measureHorizontalLayout)));
     await shot('page');
     if (scope.trigger) {
       const {inspectDialog}=await import('./ui-dialog.js');
       row.checks.push(...await inspectDialog(page,{...scope,shot,onStyles:parts=>{row.openStyles=parts;}}));
     }
   } catch (error) {
-    row.checks.push({id:'capture',label:'任务状态',status:'needs-evidence',detail:error.message.split('\n')[0].slice(0,250)});
+    const detail=error.name==='TimeoutError' && !row.shots.page && scope.target
+      ? '未能看到目标组件 '+scope.target+'。请核对选择器、加载结果和当前页面状态。'
+      : error.message.split('\n')[0].slice(0,250);
+    row.checks.push({id:'capture',label:'任务状态',status:'needs-evidence',detail});
     if (!row.shots.page) await shot('page').catch(()=>{});
   } finally {await page.close();}
   if (blocked) row.checks.push({id:'blocked',label:'请求限制',status:'needs-evidence',detail:'已阻止导航或非只读请求，需确认是否影响页面。'});

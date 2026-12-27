@@ -117,6 +117,43 @@ test('a failed second diagnosis batch resumes within one remaining call, with no
  assert.deepEqual(batches,[1,2,2]);
 });
 
+test('a later retry blocker prevents spending on an earlier invalidated diagnosis batch',async t=>{
+ const {run,cwd}=await multiOriginalFixture(t,25);
+ const {directory}=run,base=diagnoseRun({run});
+ const batches=[];
+ const options={cwd,modelIdentity:{adapter:'fixture',model:'test'},costPolicy:{maxCalls:4},
+  generate:async(_cmd,_args,{cwd,onOutput})=>{
+   const context=JSON.parse(await readFile(join(cwd,'context.json')));
+   batches.push(context.batch.index);onOutput(receipt);
+   if(batches.length===2)throw Error('Interrupted second batch');
+   await batchResponse(cwd);
+  }};
+ await assert.rejects(diagnoseBaseline(directory,base,options),/Interrupted second batch/);
+ // Change the first batch only. The second still needs a reason to retry.
+ await writeFile(join(directory,'before/state-0--desktop.png'),Buffer.concat([png,Buffer.from('different')]));
+ const {plan}=await diagnoseBaseline(directory,base,{...options,preflightOnly:true});
+ assert.equal(plan.plannedModelCalls,2);
+ await assert.rejects(diagnoseBaseline(directory,base,options),/explicit retry reason/);
+ assert.deepEqual(batches,[1,2]);
+ assert.equal((await reviewCostReport(directory)).totals.calls,2);
+ assert.ok(plan.budget.blockers.some(reason=>reason.includes('explicit retry reason')));
+ const result=await diagnoseBaseline(directory,base,{...options,retryReason:'Retry the interrupted batch'});
+ assert.equal(result.modelDiagnosis.status,'complete');
+ assert.deepEqual(batches,[1,2,1,2]);
+});
+
+test('single-batch preflight explains a metered failure without retrying it',async t=>{
+ const {run,cwd}=await fixture(t);
+ const base=diagnoseRun({run});
+ const options={cwd,trackCosts:true,maxModelCalls:1,generate:async(_cmd,_args,{onOutput})=>{
+  onOutput(receipt);throw Error('Interrupted single batch');
+ }};
+ await assert.rejects(diagnoseBaseline(run.directory,base,options),/Interrupted single batch/);
+ const {plan}=await diagnoseBaseline(run.directory,base,{...options,preflightOnly:true});
+ assert.match(plan.budget.blockers[0],/batch 1: .*explicit retry reason/);
+ assert.equal((await reviewCostReport(run.directory)).totals.calls,1);
+});
+
 test('a partial diagnosis cannot reuse changed inputs, another runtime or tampered results',async t=>{
  const {run,cwd}=await multiOriginalFixture(t,25);
  const {directory}=run,base=diagnoseRun({run});

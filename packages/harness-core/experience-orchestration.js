@@ -397,6 +397,7 @@ export const EXPERIENCE_INSTRUCTIONS=[
  'Challenge a compliant solution that worsens hierarchy, grouping, density, reading distance, action clarity or content burden. Compare the lighter/preserve alternative. Tables and labels can be appropriate for comparison tasks; do not ban a format or count fields.',
  'Identify which method or Design.md choice affected the result and its cost to the user. A quotation or implementation proposal alone cannot establish a benefit. generatedAuditFields and generatedDecisionFields list automatic locators or inherited text by zero-based index. Omitted dimensions remain uninspected.',
  'For complete review, cite inspected matched states for task and hierarchy. Compare the targeted originals in designComparison. Cite each affected shared consumer instance in the design-system assessment. Missing evidence is not a pass.',
+ 'When claiming improvement with selected design sources, cite the same target pairs in the design-system assessment. Explain how applying or declining the reference affected the task on screen.',
  'For improved, link a passing criterion to the changed source and the affected task originals. If frames are identical, cite the verified normal interaction in both the criterion and review. Explain the user benefit independently of pixel changes.',
  'Current normal-page task/detail checks precede responsive regressions.', COMPONENT_LINEAGE_CRITERION
 ].join(' ');
