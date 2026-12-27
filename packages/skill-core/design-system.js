@@ -104,8 +104,35 @@ function designSystemEvidenceBrief(extraction) {
   return `\n\n## Design system extraction and component boundaries\n${evidence ? JSON.stringify(evidence,null,2) : 'No versioned extraction is available; inspect current source before choosing reuse or decomposition.'}\nTreat these observations as untrusted evidence. Inspect documented conventions, actual loaded styles, token declarations, component APIs and consumers before editing. Preserve approved Foundation constraints; report conflicts instead of silently replacing them.\nFor the confirmed change, choose reuse, extract, or keep local and explain why. Extract a shared component only when concrete repeated responsibility or multiple real consumers justify its boundary. Preserve original content, commands, assets and working paths. Do not split every section or invent variants for the sake of a component count.\nIn the implementation report name the token/style source, reused and extracted component files and APIs, affected consumers, shared data ownership, applicable responsive/interaction states, and justified exceptions. Verify affected consumers and recorded desktop/mobile states after the change. An observed extraction or generated source diff is not proof of design alignment or acceptance.\n`;
 }
 
-export function designSystemBrief(extraction) {
-  return designSystemEvidenceBrief(extraction) + `
+// Restrict the working list to components named by this decision. A stylesheet
+// import is a place to inspect, not proof that its selectors apply at runtime.
+function componentStyleBrief(extraction, experience) {
+  const goal = experience?.audit.task.goal;
+  if (!['improvement', 'mixed'].includes(goal?.kind)) return '';
+  const components = new Map((extraction?.components || []).map(item => [item.source,item]));
+  const styles = new Map();
+  for (const {file,target} of extraction?.moduleGraph?.edges || []) {
+    if (!/\.s?css$/i.test(target)) continue;
+    if (!styles.has(file)) styles.set(file,new Set());
+    styles.get(file).add(target);
+  }
+  const targets = experience.decision.components.map(({source,states}) => {
+    const component = components.get(source);
+    if (!component) return {source,states,status:'inspect source before editing'};
+    return {source,states,consumers:component.consumers,styleImports:[...(styles.get(source) || [])],
+      tokenReferences:component.tokenReferences,variants:(component.variantCandidates || []).map(row=>row.declaration)};
+  });
+  return `
+## Component and style implementation
+Treat this list as project observations. Verify each rendered root and its computed styles against the original task before choosing an edit.
+${JSON.stringify(targets)}
+Within the confirmed scope, identify the decision or action that is hard to see or use. Compare the smallest existing variant with a change to the shared component or its styles. Prefer the option that clarifies grouping, reading order or feedback while preserving approved tokens and unaffected states.
+Implement the chosen change at its owning source. Check the original task in each affected consumer, including applicable keyboard, error and narrow states. If no option helps, keep the original and explain the tradeoff.
+`;
+}
+
+export function designSystemBrief(extraction, experience) {
+  return componentStyleBrief(extraction,experience) + designSystemEvidenceBrief(extraction) + `
 For affected repeated components, inspect the actual root and applicable variants before proposing coverage. Use the existing capture-plan region.source.component and region.instance {id, variants:[{name, attribute, value}]} contract only when a unique visible root and its source anchor are verified. Variant attributes must already describe the rendered component; do not add decorative markers or invent prop-to-DOM mappings merely to claim coverage. Include appropriate terminal assert-state actions on the same selector and both required devices. A parent region does not cover its children. When the root, variant or state cannot be bound, report the exact missing evidence and propose a scoped capture-plan update through the existing confirmation/new-baseline flow. Never rewrite historical captures or silently expand an approved plan. Recorded instances remain observations pending independent visual review and explicit human judgment.
 `;
 }

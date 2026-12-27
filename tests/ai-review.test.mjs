@@ -508,6 +508,30 @@ test('changed raw batch cache is rejected without another model call',async t=>{
  const current=await loadRun(run.directory),ref=Object.values(current.manifest.reviewBatchResults)[0];await writeFile(join(run.directory,ref.path),'{}');let calls=0;
  await assert.rejects(runAiVisualReview(run.directory,{cwd:cwd+'-retry',signal:new AbortController().signal,resumeIdentity,generate:async()=>{calls++;}}),/Cached review batch changed/);assert.equal(calls,0);
 });
+test('a changed regional original invalidates its batch and cross-review while preserving independent regions',async t=>{
+ const {run,cwd}=await wholeFixture(t);
+ const options={resumeIdentity:{model:'synthetic',version:'fixture@1'},signal:new AbortController().signal};
+ const generate=async(c,a,o)=>{
+   o.onOutput(JSON.stringify({type:'turn.completed',usage:{input_tokens:100,cached_input_tokens:50,output_tokens:10}})+'\n');
+   if(o.cwd.endsWith('cross-region'))throw Error('Interrupted after regional reviews');
+   await wholeGenerator()(c,a,o);
+ };
+ await assert.rejects(runAiVisualReview(run.directory,{...options,cwd,generate}),/Interrupted/);
+ const changed='before/region10--desktop.png';
+ await writeFile(join(run.directory,changed),Buffer.concat([png,Buffer.from('changed legacy image')]));
+ const inspected=[];
+ const review=await runAiVisualReview(run.directory,{...options,cwd:cwd+'-recovery',maxModelCalls:2,
+  retryReason:'Recheck only affected original and cross-review',
+  generate:async(c,a,o)=>{
+   inspected.push(JSON.parse(await readFile(join(o.cwd,'review-context.json'))).allowedScreenshotRefs);
+   await wholeGenerator()(c,a,o);
+  }});
+ assert.equal(inspected.length,2);
+ assert.ok(inspected[0].includes(changed));
+ assert.deepEqual(inspected[1],['before/whole--desktop.png','after/whole--desktop.png']);
+ assert.equal(review.screenshotRefs.length,34);
+ assert.equal((await loadRun(run.directory)).manifest.judgment,null);
+});
 
 test('an existing whole-page review does not replace the requested capability preflight',async t=>{
  const {run,cwd}=await wholeFixture(t);

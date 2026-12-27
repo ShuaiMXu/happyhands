@@ -1,0 +1,219 @@
+{
+  "version": "review-recovery-comparison@1",
+  "mode": "live-codex",
+  "platform": "win32",
+  "identity": {
+    "adapter": "codex-exec",
+    "model": "gpt-6.3-astra",
+    "effort": "low",
+    "version": "codex-cli 0.180.0-alpha.5.1"
+  },
+  "task": "Independent browser fixture. Read frame codes and action labels. No product quality judgment.",
+  "states": 36,
+  "matchedOriginals": 72,
+  "checkImages": 8,
+  "sourceHash": "0eb0f8052c9cc83cfb519d66c1f222f2a9ee2dd1b06e12bd51f9a76e21194c27",
+  "probe": {
+    "status": "vision-probe-passed",
+    "scope": "attachment-metadata-only",
+    "visual": "not-reviewed",
+    "assurance": "The response matched the PNG reference and dimensions. This does not prove that the model saw or reviewed the image.",
+    "referenceRouting": "no-verification-sample",
+    "probedOriginal": "before/date-01.png",
+    "sha256": "b86d55dced6486a932448a26d67080848e82ff629335c1b16bfc7462ebb9967b",
+    "dimensions": {
+      "width": 384,
+      "height": 256
+    },
+    "callId": "2650a48d-b2a7-4b16-999e-9ef018a2ee73",
+    "usage": {
+      "input_tokens": 15806,
+      "cached_input_tokens": 3840,
+      "output_tokens": 26
+    }
+  },
+  "runs": {
+    "initial": {
+      "calls": 3,
+      "inputTokens": 51027,
+      "cachedInputTokens": 7680,
+      "outputTokens": 606,
+      "unknownUsage": 0,
+      "pending": 0,
+      "uncachedInputTokens": 43347,
+      "plannedImages": 60,
+      "unknownImageCounts": 0,
+      "probes": 0,
+      "failed": 0,
+      "retries": 0,
+      "elapsedMs": 49806,
+      "wallMs": 49914,
+      "callIds": [
+        "ef5ab1cc-738a-440b-98fa-77921141e579",
+        "f616636c-1e66-4cac-a5c5-1eeec45b352b",
+        "c8e9c1d8-7ee6-4957-b697-d1a399f7a0d5"
+      ],
+      "reusedCallIds": [],
+      "frames": 60,
+      "exactCodes": 60,
+      "exactLabels": 60
+    },
+    "restart": {
+      "calls": 4,
+      "inputTokens": 72683,
+      "cachedInputTokens": 3840,
+      "outputTokens": 747,
+      "unknownUsage": 0,
+      "pending": 0,
+      "uncachedInputTokens": 68843,
+      "plannedImages": 80,
+      "unknownImageCounts": 0,
+      "probes": 0,
+      "failed": 0,
+      "retries": 4,
+      "elapsedMs": 69361,
+      "wallMs": 69466,
+      "callIds": [
+        "a9cc4c60-ee85-40c7-815f-56d87f8e586c",
+        "a9e741c8-ba7a-4066-8b84-40376f8092c6",
+        "c3411b5f-b164-4da1-b64b-e53e6421b1e2",
+        "d51e91d7-c73f-4725-8575-dde75b332815"
+      ],
+      "reusedCallIds": [],
+      "frames": 80,
+      "exactCodes": 80,
+      "exactLabels": 80
+    },
+    "resume": {
+      "calls": 1,
+      "inputTokens": 16088,
+      "cachedInputTokens": 3840,
+      "outputTokens": 180,
+      "unknownUsage": 0,
+      "pending": 0,
+      "uncachedInputTokens": 12248,
+      "plannedImages": 20,
+      "unknownImageCounts": 0,
+      "probes": 0,
+      "failed": 0,
+      "retries": 1,
+      "elapsedMs": 21474,
+      "wallMs": 21573,
+      "callIds": [
+        "b5250fb1-9e87-4cbd-9a79-a4cbaeb57945"
+      ],
+      "reusedCallIds": [
+        "ef5ab1cc-738a-440b-98fa-77921141e579",
+        "f616636c-1e66-4cac-a5c5-1eeec45b352b",
+        "c8e9c1d8-7ee6-4957-b697-d1a399f7a0d5"
+      ],
+      "frames": 80,
+      "exactCodes": 80,
+      "exactLabels": 80
+    }
+  },
+  "accounting": {
+    "status": "measured",
+    "scope": "Model attempts across diagnosis, execute and visual-review recorded by review-costs@1; external uninstrumented calls are not measured.",
+    "assurance": {
+      "calls": "Reservation ceiling; attempts are not refunded.",
+      "tokens": "Observed stop-before-next-call thresholds, not a per-call hard maximum."
+    },
+    "policy": {
+      "maxCalls": 9
+    },
+    "totals": {
+      "calls": 9,
+      "inputTokens": 155604,
+      "cachedInputTokens": 19200,
+      "outputTokens": 1559,
+      "unknownUsage": 0,
+      "pending": 0,
+      "unmeasuredHistory": false,
+      "uncachedInputTokens": 136404
+    },
+    "byStage": {
+      "review": {
+        "calls": 1,
+        "inputTokens": 15806,
+        "cachedInputTokens": 3840,
+        "outputTokens": 26,
+        "unknownUsage": 0,
+        "pending": 0,
+        "uncachedInputTokens": 11966,
+        "plannedImages": 1,
+        "unknownImageCounts": 0,
+        "probes": 1,
+        "failed": 0,
+        "retries": 0,
+        "elapsedMs": 13389
+      },
+      "initial": {
+        "calls": 3,
+        "inputTokens": 51027,
+        "cachedInputTokens": 7680,
+        "outputTokens": 606,
+        "unknownUsage": 0,
+        "pending": 0,
+        "uncachedInputTokens": 43347,
+        "plannedImages": 60,
+        "unknownImageCounts": 0,
+        "probes": 0,
+        "failed": 0,
+        "retries": 0,
+        "elapsedMs": 49806
+      },
+      "restart": {
+        "calls": 4,
+        "inputTokens": 72683,
+        "cachedInputTokens": 3840,
+        "outputTokens": 747,
+        "unknownUsage": 0,
+        "pending": 0,
+        "uncachedInputTokens": 68843,
+        "plannedImages": 80,
+        "unknownImageCounts": 0,
+        "probes": 0,
+        "failed": 0,
+        "retries": 4,
+        "elapsedMs": 69361
+      },
+      "resume": {
+        "calls": 1,
+        "inputTokens": 16088,
+        "cachedInputTokens": 3840,
+        "outputTokens": 180,
+        "unknownUsage": 0,
+        "pending": 0,
+        "uncachedInputTokens": 12248,
+        "plannedImages": 20,
+        "unknownImageCounts": 0,
+        "probes": 0,
+        "failed": 0,
+        "retries": 1,
+        "elapsedMs": 21474
+      }
+    },
+    "pending": [],
+    "uncertain": [],
+    "unmeasured": [],
+    "policyChanges": [
+      {
+        "at": "2026-12-27T16:44:12.483Z",
+        "previous": {},
+        "policy": {
+          "maxCalls": 9
+        },
+        "reason": "One attachment probe and at most eight measured batch calls for the isolated comparison."
+      }
+    ]
+  },
+  "externalCalls": 0,
+  "billedAmount": null,
+  "humanJudgment": null,
+  "limitations": [
+    "Both retry paths share the same initial three batches. A controlled interruption is not a provider failure.",
+    "Results cover this fixed fixture only. Reading labels does not establish design quality or original incident savings.",
+    "Provider charges are unknown. Token totals exclude missing receipts. The offline mode does not invoke a model."
+  ]
+}

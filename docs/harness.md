@@ -4,6 +4,10 @@ The local Harness turns one evidence-backed finding into a reviewable change. It
 
 For the installed lightweight Skill, see [lightweight setup](lightweight.md). In the source-checkout command examples below, replace `pnpm harness` with `node /actual/installed/skill/bin/happyhands.mjs` when using that package from your product directory. The narrow entry uses `start --config`, selected references and explicitly source-bound captures, with the same execution and acceptance ledger.
 
+## Start with a question
+
+For horizontal overflow, use [quick review](quick-review.md) to get a read-only HTML report. For an interactive task capture the actual states. A review-only goal can omit edit scope until a specific repair is authorized. For diagnosis, start with `pnpm harness model-diagnose --run RUN --preflight-only true`. Check [calls and reuse](review-outcomes-and-cost.md) before setting `--max-model-calls N`.
+
 ## Follow the current run
 
 Use `pnpm harness next --run RUN` after each stage. Replace `RUN` with the directory returned by the entry command. Read `cli.actor`, `cli.steps` and any blocking reason. Fill placeholders from the actual task, evidence and user decisions. The CLI prints proposed commands without running them.

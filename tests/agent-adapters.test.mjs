@@ -93,6 +93,35 @@ test('Claude Code adds --bare only with an API key, because bare mode refuses OA
   assert.ok(execution.includes('--bare'));
 });
 
+test('the adapter distinguishes typed image data from leaked tool text and keeps the receipt', async t => {
+  const cwd=await temporary(t);
+  const previous=process.env.HAPPYHANDS_CLI_VISION_MODELS;
+  process.env.HAPPYHANDS_CLI_VISION_MODELS='some-model';
+  t.after(()=>{if(previous===undefined)delete process.env.HAPPYHANDS_CLI_VISION_MODELS;else process.env.HAPPYHANDS_CLI_VISION_MODELS=previous;});
+  const data='iVBORw0KGgo'+'A'.repeat(50);
+  for(const typed of [true,false]){
+    const output=[];
+    const launch=adaptModelLauncher(async(_cmd,_args,options)=>{
+      options.onOutput(JSON.stringify({content:[typed ? {type:'image',source:{type:'base64',data}} : {type:'text',text:data}]})+'\n');
+      options.onOutput(JSON.stringify({type:'result',subtype:'success',result:'{}',usage:{input_tokens:10,output_tokens:2}})+'\n');
+    },'claude-code');
+    const result=launch('codex',canonical(cwd),{onOutput:line=>output.push(line)});
+    if(typed)await result;
+    else await assert.rejects(result,/base64-encoded PNG bytes/);
+    assert.equal(JSON.parse(output.join('')).usage.input_tokens,10);
+  }
+});
+
+test('next gives goal-bound diagnosis the same preflight and explicit ceiling as review',()=>{
+  const manifest={experiencePolicy:'task-design-review@2'};
+  const state={stage:'needs-diagnosis'};
+  const [preview,execute]=nextCliCommand(state,manifest,'/run').steps;
+  assert.deepEqual(preview.argv,['model-diagnose','--run','/run','--preflight-only','true']);
+  assert.deepEqual(execute.argv.slice(-2),['--max-model-calls','MAX_MODEL_CALLS']);
+  assert.ok(execute.needs.MAX_MODEL_CALLS);
+  assert.deepEqual(nextCliCommand(state,manifest,'/run',{reviewCallCeiling:0}).steps.map(row=>row.argv),[['model-diagnose','--run','/run']]);
+});
+
 test('Claude Code execution can run project checks, cannot publish, and can read guidance snapshots', () => {
   const argv = resolveAgent('claude-code').argv({model: 'm', readDirs: ['/guidance']});
   const allowed = argv.slice(argv.indexOf('--allowed-tools') + 1, argv.indexOf('--disallowed-tools'));

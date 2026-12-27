@@ -40,6 +40,10 @@ function fromExecution(manifest, result) {
   if (block) return { ...result, ...block };
   if (!manifest.captures.after) return { ...result, stage: 'needs-after-capture', next: 'Start the retained worktree preview, then capture --phase after.' };
   if (!manifest.evaluation) return { ...result, stage: 'needs-structural-evaluation', next: 'evaluate' };
+  if (manifest.plan?.repairRoute?.mode === 'targeted' && manifest.evaluation.targeted?.status !== 'pass') {
+    return {...result, stage:'targeted-check-failed', blocked:true, reason:'The scoped change failed or lacks matching evidence.',
+      next:'Inspect the replay and preserve failures. Use a new comparison for a corrected candidate.'};
+  }
   if (missingAfterStates(manifest).length) return {...result,stage:'visual-qa-needs-evidence',blocked:true,reason:'Some planned after states were not captured. Complete the capture plan and start a new review.',next:'Start a new run with the missing states.'};
   if(manifest.onboarding?.config?.verificationChecks?.length&&(!manifest.verificationEvidence||manifest.verificationEvidence.retryable)){
     return {...result,stage:'needs-specialist-verification',next:'ai-review',reason:manifest.verificationEvidence?
@@ -64,11 +68,17 @@ function bootstrapWorkflow(manifest, result) {
 
 export function workflowState(manifest) {
   const result = { stage: 'unknown', next: null, blocked: false, reason: null, mode: manifest.mode || 'review', experiencePolicy: manifest.experiencePolicy || 'legacy-unassessed' };
+  if (manifest.plan?.repairRoute) result.repairRoute = manifest.plan.repairRoute;
   if(manifest.judgmentWithdrawal)return {...result,stage:'judgment-withdrawn',blocked:true,reason:'The recorded human judgment was withdrawn. Preserve this history and start a new review to reassess the current project.',next:'Start a new run.'};
   if (manifest.onboarding?.status === 'failed') return { ...result, stage: 'onboarding-failed', blocked: true, reason: manifest.onboarding.error || 'Project onboarding failed.', next: 'Fix the preview and start a new run.' };
   const technical = technicalWorkflow(manifest, result);
   if (technical) return technical;
   if (result.mode === 'bootstrap') return bootstrapWorkflow(manifest, result);
+  if (manifest.quickReview && !manifest.experienceAudit && !manifest.diagnosis && !manifest.confirmation) {
+    const delivered = manifest.quickReport?.hash === manifest.quickReview.hash;
+    return {...result, stage:delivered ? 'complete' : 'needs-diagnosis-report', completionKind:'quick-review', next:delivered ? null : 'report',
+      reason:'Read-only result recorded. No repair was authorized or started.'};
+  }
   if (!manifest.captures?.before) return { ...result, stage: 'needs-baseline', next: 'capture --phase before' };
   if(manifest.patternAdmissions?.length&&!manifest.foundationApproval)return {...result,stage:'needs-foundation-approval',blocked:true,reason:'Staged patterns need explicit decisions and a Foundation version approval before planning.',next:'foundation-approve --input FILE'};
   if(['task-design-review@1','task-design-review@2'].includes(manifest.experiencePolicy)&&!manifest.experienceAudit)return {...result,stage:'needs-experience-audit',next:'Start with experience --phase context --step inspect. Use --step method for relevant guidance and --step record for the audit form. Submit with experience --phase audit --input FILE.'};
@@ -77,6 +87,11 @@ export function workflowState(manifest) {
   // human-decision gates instead of asking the user to edit the project again.
   if (manifest.captures.after && manifest.confirmation?.verdict === 'supported') return fromExecution(manifest, result);
   if (!manifest.diagnosis) return { ...result, stage: 'needs-diagnosis', next: 'diagnose' };
+  if (!manifest.confirmation && (manifest.quickReview || manifest.experienceAudit?.goal?.kind === 'review')) {
+    const delivered = manifest.diagnosisState?.reportDelivered;
+    return {...result, stage:delivered ? 'complete' : 'needs-diagnosis-report', completionKind:'review',
+      next:delivered ? null : 'report', reason:'Read-only review. Report observations, limitations and unresolved candidates. Stop before repair.'};
+  }
   if (!manifest.confirmation && manifest.diagnosisState?.status === 'needs-evidence') return { ...result, stage:'diagnosis-needs-evidence', blocked:true, reason:manifest.diagnosisState.reason || 'Baseline diagnosis needs more evidence.', next:'Complete the baseline evidence and retry diagnosis.' };
   if (!manifest.confirmation && manifest.diagnosisState?.status === 'complete' && manifest.diagnosisState.reportableFindingCount === 0) {
     const delivered = manifest.diagnosisState.reportDelivered;

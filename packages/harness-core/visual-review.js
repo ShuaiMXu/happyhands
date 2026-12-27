@@ -1,5 +1,5 @@
 import {assertReviewGoal} from './review-goal.js';
-import {assertCriterionAssessments} from './criterion-evidence.js';
+import {assertCriterionAssessments, matchedCriterionStates} from './criterion-evidence.js';
 import {assertPageStructureReview,PAGE_STRUCTURE_RULE} from './page-structure-review.js';
 import {experienceRequired,assertExperienceAssessments} from './experience-contract.js';
 import {assertMethodChecks,HERO_MOTION_RULE,HERO_VERIFICATION_ID,isHomepageHero} from './remediation-validation.js';
@@ -33,7 +33,21 @@ export function assertVisualReview(review, manifest, {regional=false}={}) {
     if(review.verdict==='pass'&&['regressed','needs-evidence'].includes(comparison.verdict))throw Error('A passing review cannot override a regressed or unverified design comparison.');
   }
 
-  if(review.skillId==='visual-qa-evaluator'&&experienceRequired({manifest}))assertExperienceAssessments(review.experienceAssessments,review.verdict,available);
+  if(review.skillId==='visual-qa-evaluator'&&experienceRequired({manifest})){
+    const traced=manifest.designDecision?.traceDesign;
+    const inspected=traced?new Set(review.screenshotRefs.filter(ref=>available.has(ref))):available;
+    assertExperienceAssessments(review.experienceAssessments,review.verdict,inspected);
+    if(traced&&!regional&&review.verdict==='pass'){
+      for(const row of review.experienceAssessments){
+        if(['task','hierarchy'].includes(row.dimension)&&!matchedCriterionStates(manifest,row.screenshotRefs).length){
+          throw Error('Passing '+row.dimension+' review requires matched, reached before and after originals.');
+        }
+      }
+      if(review.designComparison&&!matchedCriterionStates(manifest,review.designComparison.screenshotRefs).length){
+        throw Error('Design comparison requires the same reached route, viewport and task context.');
+      }
+    }
+  }
   if(review.skillId==='visual-qa-evaluator'&&manifest.plan?.remediation){
     if(review.remediationHash!==manifest.plan.remediation.hash)throw Error('Review remediation contract changed.');
     // Production callers populate these records only after checking the bound

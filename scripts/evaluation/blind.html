@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; form-action 'none'; base-uri 'none'">
+<title>日期表单盲评</title>
+<style>
+:root { color-scheme: light dark; --paper:#fcfcfd; --ink:#1c2024; --muted:#60646c; --edge:#b9bbc6; --accent:#0d74ce; --action:#1c2024; --label:#fcfcfd }
+@media(prefers-color-scheme:dark){:root{--paper:#111113;--ink:#edeef0;--muted:#b0b4ba;--edge:#5a6169;--accent:#70b8ff;--action:#edeef0;--label:#111113}}
+*{box-sizing:border-box}body{max-width:850px;background:var(--paper);color:var(--ink);font:16px/1.6 system-ui,sans-serif;margin:0 auto;padding:28px 20px 70px}
+h1{font-size:26px;margin:0 0 8px}h2{font-size:19px;margin:0 0 12px}
+section,form{margin-top:36px;border-top:.5px solid var(--edge);padding-top:22px}
+.pair{display:grid;gap:20px;grid-template-columns:1fr 1fr}figure{margin:0}figcaption,small{font-size:14px;color:var(--muted)}
+img{display:block;max-width:100%;margin-top:8px;border:.5px solid var(--edge)}
+label{display:block;margin-top:20px;font-weight:600}
+select,textarea,button{display:block;font:inherit;border-radius:6px;padding:10px 14px;border:.5px solid var(--edge);margin:6px 0 14px;background:var(--paper);color:var(--ink)}
+textarea{width:100%;resize:vertical}button{color:var(--label);background:var(--action);cursor:pointer}
+:focus-visible{outline:3px solid var(--accent);outline-offset:4px}
+@media(max-width:620px){.pair{grid-template-columns:1fr}}
+</style>
+<main>
+<h1>日期表单盲评</h1>
+<p>输入 196-10-17 后按保存，再用键盘选择 10 月 15 日并保存。哪组反馈最能帮你发现错误、继续操作并确认结果？</p>
+<small>包括原稿。相同的截图只展示一次。图片无法证明数据是否真的写入。</small>
+<!--PAIRS-->
+<form id="review">
+<h2>你的判断</h2>
+<label for="choice">首选方案</label>
+<select required id="choice"><option value="">请选择</option><!--OPTIONS--></select>
+<label for="why">依据和仍需确认的地方</label>
+<textarea required rows="4" id="why" maxlength="2400"></textarea>
+<button type="submit">保存评审记录</button>
+<small>结果只下载到本机，不会自动提交或代表产品验收。</small>
+</form>
+</main>
+<script>
+const why=document.getElementById('why');
+why.addEventListener('input',()=>why.setCustomValidity(why.value.trim()?'':'请填写判断依据'));
+document.getElementById('review').addEventListener('submit',e=>{
+  e.preventDefault();
+  const data={study:'STUDY_ID',choice:document.getElementById('choice').value,reason:why.value.trim()};
+  const a=document.createElement('a');
+  a.href=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}));
+  a.download='review.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);
+});
+</script>
+</html>

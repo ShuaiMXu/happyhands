@@ -111,7 +111,7 @@ for (const scenario of cases) {
     const report=JSON.parse(await p.invoke('report','--run',run));
     const reportHtml=await readFile(report.path,'utf8');
     assert.match(reportHtml,/Changed files in the candidate<\/dt><dd>index\.html/);
-    assert.match(reportHtml,/default--phone · 390×844 · \/: fail → pass/);
+    assert.match(reportHtml,/default--phone — 390×844 — \/: fail → pass/);
     if(safetyRule){
       const checks=JSON.parse(await p.invoke('memory','--run',run,'--action','checks'));
       const fixed=checks.find(row=>row.id===safetyRule.id);
@@ -120,7 +120,7 @@ for (const scenario of cases) {
       const alternate=checks.find(row=>row.id===alternateRule.id);
       assert.equal(alternate.status,'needs-evidence');
       assert.match(alternate.reason,/matched scope/);
-      assert.match(reportHtml,/missing-button-name<\/dt><dd>executed · pass/);
+      assert.match(reportHtml,/missing-button-name<\/dt><dd>executed — pass/);
     }
   });
 }

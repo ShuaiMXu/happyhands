@@ -8,7 +8,7 @@ import {tmpdir} from 'node:os';
 import sample from '../examples/happyclaw-site/experience.json' with {type:'json'};
 import {createRun,saveCapture,confirmFinding,saveEvaluation,saveVisualReview,loadRun,saveJudgment,saveOnboarding,saveReviewAttachment} from '../packages/harness-core/store.js';
 import {verificationHash} from '../packages/harness-core/verification.js';
-import {readVisualReviewBinding} from '../packages/harness-core/visual-review-binding.js';
+import {bindVisualReview,readVisualReviewBinding} from '../packages/harness-core/visual-review-binding.js';
 import {exportRun,reindex} from '../packages/harness-core/export.js';
 import {runAiVisualReview} from '../packages/harness-core/ai-review.js';
 const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aZ1sAAAAASUVORK5CYII=','base64');
@@ -38,6 +38,18 @@ test('ordinary QA retains original hashes and survives judgment and sanitized ex
   assert.equal((await readVisualReviewBinding(accepted,reference)).status,'bound');
   const exported=await exportRun({directory:run.directory,outputRoot:join(root,'public')});assert.ok(exported.files.includes(reference.evidenceBinding.path));
   const copy=await loadRun(exported.directory);assert.equal((await readVisualReviewBinding(copy,copy.manifest.visualReviews[0])).status,'bound');
+});
+
+test('an improvement cannot bind a replacement screenshot presented as the captured original',async t=>{
+  const {run,review}=await fixture(t,{save:false});
+  run.manifest.designDecision={traceDesign:true};
+  run.manifest.captures.after.verificationOriginalHashes={'after/desktop.png':verificationHash(png)};
+  review.designComparison={verdict:'improved'};
+  const path='reviews/visual-qa-evaluator.json';
+  await mkdir(join(run.directory,'reviews'),{recursive:true});
+  await writeFile(join(run.directory,path),JSON.stringify(review));
+  await writeFile(join(run.directory,'after/desktop.png'),'replacement');
+  await assert.rejects(bindVisualReview(run,review,path),/Improvement original changed after capture/);
 });
 
 test('changed original bytes block accept, cached QA reuse and export without overwriting the original verdict',async t=>{

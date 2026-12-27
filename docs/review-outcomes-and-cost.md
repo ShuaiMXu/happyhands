@@ -1,6 +1,22 @@
 # Goal-bound review, recovery and measured review cost
 
-Unpublished isolated implementation for issues #7/#26/#34/#14. It extends merged #28/#30/#31 and does not duplicate draft #29. No product page, human acceptance or deployment is changed.
+## First diagnosis
+
+Use the same agent, model and language for preview and execution. This example allows one new model call.
+
+```sh
+pnpm harness model-diagnose --run RUN --model MODEL --preflight-only true --max-model-calls 0
+pnpm harness model-diagnose --run RUN --model MODEL --max-model-calls 1
+pnpm harness review-costs --run RUN
+```
+
+The free preview shows the assignment for each batch, eligible completed batches in `reusableBatches`, the remaining new calls in `plannedModelCalls` and any call or token limits in `budget`. The zero ceiling in the example reports which calls would be blocked. `potentialModelCalls` is the full count before reuse. The token estimate covers only batches still requiring inference. An unsupported or unknown adapter can still preview the scope. In that case only a previously verified complete diagnosis can be counted as reusable.
+
+New goal-bound tasks require an explicit ceiling for paid diagnosis and review. A cumulative ceiling set via `review-budget` or `--max-total-calls` also qualifies. If the complete diagnosis exceeds either ceiling, execution stops before the first model call. Input and output limits use observed totals and can stop later batches as receipts arrive. A missing receipt remains unknown.
+
+To test the image channel before a large job, run `pnpm harness model-diagnose --run RUN --model MODEL --probe-vision true --max-model-calls 1`. The probe spends one separately recorded call, checks the first original's reference and unprompted dimensions, and leaves diagnosis and review unchanged. A review probe also tests verification and attachment IDs when a specialist record exists. These probes can expose missing or misrouted images and accidental encoded payloads. Correct metadata alone cannot establish visual inspection.
+
+Diagnosis batches contain at most 24 originals. Recovery checks the prepared input, task, plan, runtime, raw result and completed reservation again. A changed local image invalidates its batch. A changed common task or model invalidates all affected batches. Source-bound original hash failures stop inspection. A previously published complete diagnosis is checked as a whole and never silently revised. Use `--retry-reason TEXT` for an intentional fresh diagnosis or a metered failed attempt.
 
 ## A. Task goals and deterministic preparation
 
@@ -18,7 +34,7 @@ review-normalize --run RUN --input RAW.json --out NEW.json supports only exact u
 
 Use model-review --run RUN --model MODEL --resume-review true. Runtime identity includes explicit model, observed CLI version/executable, hashed config/layered instruction files and environment; config/credential bytes are not copied. A changed identity disables reuse. This binds request configuration, not immutable remote model weights or arbitrary external tool state.
 
-Each raw batch result is immutable/hash-addressed and referenced by the current Run. Its key includes complete original hashes, spec, frozen task/scope/decision, methods, prompt/context, verification, model/runtime identity and relevant regional results. Every reused result is parsed and validated again, with current source/context/coverage checks. Failures/needs-evidence remain failures/needs-evidence. Invalid metadata is cached as raw output so it does not trigger random paid rerolls. Regional output does not replace the final cross-region review or human decision.
+Each raw batch result is hash-addressed and referenced by the current run. A region binds its assigned images, shared task originals, full plan, scope, decision, methods, prompt, context, verification and model identity. The final cross-region review additionally binds every original and the regional results. Every reused result is parsed and validated again. Failures and missing evidence remain visible. After an exact reference conversion the original model response remains in `review-result.json`, alongside `review-normalized.json` and its provenance. Unknown references fail validation. Regional output cannot replace the final cross-region review or human decision.
 
 A later failure retains completed batches and raw logs; rerun performs only missing/invalidated work. Same-key pending calls cannot double-spend. Known failed-call retries require --retry-reason. Uncertain execution requires call-specific receipt reconciliation first. A still-live pending local owner cannot be declared not-started by reconciliation; unknown owner liveness remains blocked. A completed call whose original output is missing is blocked for recovery, rather than silently duplicated. Reconciliation is explicitly operator-supplied evidence, not a machine-certified provider receipt.
 
@@ -28,7 +44,7 @@ The existing accepted-parent source-incremental route and its human-acceptance r
 
 All native visual-review model invocations reserve and settle under the existing Run lock. Immutable review-cost snapshots preserve hash-linked history, original failures and reconciliations. Calls, total/cached/uncached input, output, unknown usage, pending/uncertain execution and policy changes are reported separately.
 
-Codex JSONL parsing handles split chunks, exact duplicate terminal summaries and bounded lines. One unambiguous turn.completed usage record is supported; conflicting/missing/truncated usage is unknown, never zero. This does not estimate a bill or count uninstrumented external/diagnostic/coding-agent sessions.
+Codex JSONL parsing handles split chunks, exact duplicate terminal summaries and bounded lines. Conflicting, missing or truncated receipts are unknown. `byStage` lists measured and cached tokens, planned image references, probes, failed attempts, retry reasons counted and elapsed reservation time for this run. A reservation cannot prove delivery. Totals include inherited usage. Uninstrumented external sessions and provider charges remain unknown.
 
 - --max-model-calls N: hard ceiling for new calls in this invocation. Bound cache hits do not spend it.
 - --max-total-calls N: reservation ceiling for measured native visual-review attempts across this continuation chain. Failed/cancelled reservations are not automatically refunded.
@@ -43,8 +59,17 @@ Older unmeasured histories remain explicit and cannot claim a complete-task cumu
 
 Export adds a sanitized cost summary plus per-review outcome display copies. Repair verification, comparative design, regression, model QA and the actual separate human record remain distinct. Old passes do not become design improvement.
 
-## Remaining boundaries
+## Windows recovery comparison
 
-External adapter image-delivery preflight, external/diagnostic/coding-agent usage adapters and graphical budget controls are not implemented here. Same-run recovery is opt-in via the explicit-model CLI/programmatic identity. Remote CI, real model cost benchmarks, actual design improvement, Windows runtime identity and human comparison remain unverified. D requires authorized real cases and real people; synthetic protocol tests do not establish those outcomes.
+[Measured results](verification/review-recovery-windows-2026-12-27.json) use a fixed Chrome fixture with 36 states, 72 matched screenshots and 8 check frames. A Codex session read each frame's code and button text. Both retry strategies started after the same three completed batches. Both covered all 80 frames and returned all 80 codes and labels exactly.
 
-Review fix: batch-key@3 normalizes generated prompt paths before JSON encoding, preserving all structured source/task bytes. This fixes Windows separators and avoids false reuse when task text contains a session path. Earlier raw batches remain retained but are not silently promoted to the new key contract.
+| Stage | Native calls | Images sent | Cached input | Uncached input | Output | Wall time |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Probe | 1 | 1 | 3,840 | 11,966 | 26 | 13.39 s |
+| Shared initial batches | 3 | 60 | 7,680 | 43,347 | 606 | 49.91 s |
+| Restart all batches | 4 | 80 | 3,840 | 68,843 | 747 | 69.47 s |
+| Resume missing batch | 1 | 20 | 3,840 | 12,248 | 180 | 21.57 s |
+
+The probe time uses the reservation interval. The other times include preparation and reuse checks. All nine Codex calls returned usage. There were no additional external calls or provider failures. The interruption was controlled. Billing, human judgment and effects on design quality remain unmeasured. The original macOS product evidence was unavailable. This comparison measures recovery on a separate Windows fixture.
+
+Run `node scripts/benchmark-review-costs.mjs --offline` with Chrome installed to exercise the comparison without model calls. The offline branch simulates responses and leaves receipts unknown. The explicitly selected `--live-codex MODEL` mode requires a ChatGPT login and reserves up to nine calls. The printed local evidence folder contains the original PNG files, responses, comparison, frame hashes and cost ledger. Keep that folder private.

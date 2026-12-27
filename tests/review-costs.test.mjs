@@ -7,6 +7,15 @@ import sample from '../examples/happyclaw-site/experience.json' with {type:'json
 import {createRun,loadRun} from '../packages/harness-core/store.js';
 import {configureReviewCosts,reserveReviewCall,settleReviewCall,reviewCostReport,readReviewCosts,reviewUsageCollector,reconcileReviewCall} from '../packages/harness-core/review-costs.js';
 const key='1'.repeat(64),measured={input_tokens:100,cached_input_tokens:80,output_tokens:10};
+test('short PNG payloads split across chunks are detected even inside discarded log lines',()=>{
+ const collector=reviewUsageCollector();
+ collector.push('{"type":"item.completed","text":"'+'x'.repeat(300000));
+ collector.push('iVBOR');
+ collector.push('w0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aZ1sAAAAASUVORK5CYII="}\n');
+ collector.push(JSON.stringify({type:'turn.completed',usage:measured})+'\n');
+ assert.equal(collector.hasBase64TextLeak(),true);
+ assert.deepEqual(collector.finish(),measured);
+});
 async function fixture(t){const root=await mkdtemp(join(tmpdir(),'hh-review-cost-'));t.after(()=>rm(root,{recursive:true,force:true}));return createRun({spec:structuredClone(sample),url:'http://localhost',outputRoot:root});}
 test('usage parsing handles split JSON, identical duplicates, cache counts and ambiguous/oversized output',()=>{
  const c=reviewUsageCollector(),line=JSON.stringify({type:'turn.completed',usage:measured});c.push(line.slice(0,10));c.push(line.slice(10)+'\n'+line+'\n');assert.deepEqual(c.finish(),measured);

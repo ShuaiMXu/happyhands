@@ -263,6 +263,7 @@ test('repair goals may preserve design; improvement/mixed require improved final
 test('next prepares a budgeted review, which still rejects a preservation pass for an improvement goal',async t=>{
  const f=await fixture(t);f.audit.version='task-design-review@2';f.audit.task.goal={version:'design-goal@1',kind:'improvement',requestQuote:'Help visitors',criteria:['Clearer hierarchy for the next decision'],preserve:['Original brand'],allowedChanges:['Grouping and reading order']};f.decision.version=f.audit.version;
  await saveExperienceRecord(f.directory,'audit',f.audit);let run=await loadRun(f.directory);await saveDiagnosis(f.directory,diagnoseRun({run}));await confirmFinding(f.directory,'F1','supported','Synthetic scope, not human acceptance');await saveExperienceRecord(f.directory,'decision',f.decision);await savePlan(f.directory,'F1');
+ assert.match((await readVerifiedExecutionPlan(await loadRun(f.directory))).brief,/## Component and style implementation/);
  await mkdir(join(f.directory,'after'));await writeFile(join(f.directory,'after/desktop.png'),png);await saveCapture(f.directory,'after',{viewports:{desktop:{screenshot:'after/desktop.png'}}});await saveEvaluation(f.directory,{status:'synthetic-functional-pass'});
  const cli = fileURLToPath(new URL('../scripts/harness.mjs', import.meta.url));
  const invoke = async (...args) => JSON.parse((await promisify(execFile)(process.execPath, [cli, ...args])).stdout);
@@ -308,10 +309,13 @@ test('a delegated @2 scope freezes the diagnosis before the design decision and 
  assert.deepEqual((await loadRun(directory)).manifest,planned);
  const {brief}=await readVerifiedExecutionPlan(await loadRun(directory));
  assert.match(brief,/TRANSIENT/);
+ assert.doesNotMatch(brief,/## Component and style implementation/);
 });
 
 test('a new goal-bound decision requires independently cited criteria and the report preserves their source links',async t=>{
  const f=await fixture(t,{sourceBound:true});
+ // This fixture has one local HTML file and no other rendered consumers.
+ f.decision.components=[{...f.decision.components[0],source:'renewal.html',consumers:['renewal.html']}];
  f.audit.version=f.decision.version='task-design-review@2';
  f.audit.task.goal={version:'design-goal@1',kind:'repair',requestQuote:'Help visitors',criteria:['Explain the renewal price','Keep the primary action visible'],preserve:['Existing navigation'],allowedChanges:['Renewal content']};
  await saveExperienceRecord(f.directory,'audit',f.audit);
@@ -334,6 +338,18 @@ test('a new goal-bound decision requires independently cited criteria and the re
  await assert.rejects(saveVisualReview(f.directory,{...review,criterionAssessments:[{...first,screenshotRefs:[original]},second]}),/matched, reached/);
  await assert.rejects(saveVisualReview(f.directory,{...review,criterionAssessments:[{...first,changedFiles:['unchanged.html']},second]}),/without a recorded change/);
  await assert.rejects(saveVisualReview(f.directory,{...review,criterionAssessments:[first,{...second,verdict:'not-applicable'}]}),/unresolved design goal/);
+ const copied=structuredClone(review);
+ copied.criterionAssessments=[first,second];
+ copied.experienceAssessments[0].reason=f.decision.whyBetterForTask;
+ await assert.rejects(saveVisualReview(f.directory,copied),/planning statement alone/);
+ const oneSided=structuredClone(review);
+ oneSided.criterionAssessments=[first,second];
+ oneSided.experienceAssessments[1].screenshotRefs=['after/desktop.png'];
+ await assert.rejects(saveVisualReview(f.directory,oneSided),/Passing hierarchy review requires matched/);
+ const unsupported={...review,designComparison:{verdict:'improved',reason:'Unsupported improvement claim.',screenshotRefs:refs}};
+ await assert.rejects(saveVisualReview(f.directory,{...unsupported,criterionAssessments:[{...first,changedFiles:[]},second]}),/captured file change/);
+ await assert.rejects(saveVisualReview(f.directory,{...unsupported,criterionAssessments:[first,second]}),/changed capture-bound target originals/);
+ assert.equal((await loadRun(f.directory)).manifest.visualReviews.length,0);
  await runAiVisualReview(f.directory,{cwd:join(f.root,'criteria-review'),signal:new AbortController().signal,maxModelCalls:1,generate:async(_command,_args,{cwd,input})=>{
   const context=JSON.parse(await readFile(join(cwd,'review-context.json'),'utf8'));
   assert.deepEqual(context.criterionEvidence,{changedFiles:['renewal.html'],additionalChangedFiles:0});
@@ -342,7 +358,7 @@ test('a new goal-bound decision requires independently cited criteria and the re
  }});
  const report=await buildRunReport({directory:f.directory});
  const html=await readFile(report.path,'utf8');
- assert.match(html,/Explain the renewal price[\s\S]*?renewal\.html[\s\S]*?page--desktop[\s\S]*?pass · Price is grouped with its term/);
+ assert.match(html,/Explain the renewal price[\s\S]*?renewal\.html[\s\S]*?page--desktop[\s\S]*?pass — Price is grouped with its term/);
  assert.match(html,/Keep the primary action visible[\s\S]*?No changed files associated/);
  assert.match(html,/Human judgment<\/th><td>pending/);
  const exported=await exportRun({directory:f.directory,outputRoot:join(f.root,'exported')});
@@ -354,6 +370,39 @@ test('a new goal-bound decision requires independently cited criteria and the re
  assert.match(await readFile(report.path,'utf8'),/review or source evidence is missing or changed/);
 });
 
+
+test('automatic locators retain provenance and cannot prove a shared improvement',async t=>{
+ const f=await fixture(t,{sourceBound:true});
+ f.audit.version=f.decision.version='task-design-review@2';
+ f.audit.task.goal={version:'design-goal@1',kind:'improvement',requestQuote:'Help visitors',criteria:['Explain the cost'],preserve:['Navigation'],allowedChanges:['Cost grouping']};
+ delete f.audit.checks;
+ delete f.audit.methods[0].quote;
+ delete f.audit.designBasis.sources[0].section;
+ delete f.decision.referenceApplications;
+ const bare=structuredClone(f.audit);
+ bare.methods[0].application=bare.methods[0].path;
+ await assert.rejects(saveExperienceRecord(f.directory,'audit',bare),/not an application/);
+ await saveExperienceRecord(f.directory,'audit',f.audit);
+ await saveDiagnosis(f.directory,diagnoseRun({run:await loadRun(f.directory)}));
+ await confirmFinding(f.directory,'F1','supported','Fixture scope only');
+ await saveExperienceRecord(f.directory,'decision',f.decision);
+ const experience=await experienceFor(await loadRun(f.directory),'decision');
+ assert.deepEqual(experience.generatedAuditFields,{methodQuotes:[0],sourceSections:[0],uninspected:AUDIT_DIMENSIONS});
+ assert.deepEqual(experience.generatedDecisionFields,{methodQuotes:[0],referenceApplications:[0]});
+ assert.ok(experience.audit.checks.every(row=>row.status==='needs-evidence'));
+ await savePlan(f.directory,'F1');
+ await f.boundCapture('after');
+ await saveEvaluation(f.directory,{status:'synthetic-functional-pass'});
+ const screenshotRefs=[original,'after/desktop.png'];
+ const result={schemaVersion:'0.1',skillId:'visual-qa-evaluator',reviewer:{type:'human',name:'Fixture reviewer',version:'fixture'},reviewedAt:new Date().toISOString(),verdict:'pass',screenshotRefs,findings:[],rationale:'Fixture only',limitations:['Synthetic originals.'],
+  criterionAssessments:[{criterion:1,verdict:'pass',reason:'Synthetic claim only',changedFiles:[],screenshotRefs,verificationRefs:[]}],
+  experienceAssessments:REVIEW_DIMENSIONS.map(dimension=>({dimension,verdict:'pass',reason:'Synthetic claim only',screenshotRefs}))};
+ result.designComparison={verdict:'improved',reason:experience.decision.referenceApplications[0].application,screenshotRefs};
+ await assert.rejects(saveVisualReview(f.directory,result),/planning statement alone/);
+ result.designComparison.reason='The new monthly price sits next to the period.';
+ await assert.rejects(saveVisualReview(f.directory,result),/Missing capture-bound shared component source/);
+ assert.deepEqual((await loadRun(f.directory)).manifest.visualReviews,[]);
+});
 
 test('the independent design-system assessment gates parallel component implementations',()=>{
  assert.match(EXPERIENCE_INSTRUCTIONS,/same-purpose instances across affected surfaces/);

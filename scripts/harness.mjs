@@ -30,10 +30,12 @@ import {saveFindingAssessment} from '../packages/harness-core/store.js';
 import {CURRENT_EXPERIENCE_POLICY,experienceContext,saveExperienceRecord} from '../packages/harness-core/experience-orchestration.js';
 
 const commandOptions = new Map([
+  ['ui', 'url task target trigger dialog image close before browser out'],
   ['experience', 'run phase input surface step topic'],
   ['init', 'spec url mode out'],
   ['start', 'config out'],
   ['quickstart', 'repo url task name request out browser'],
+  ['quick-review', 'repo url task name out browser run input'],
   ['continue', 'run config reason out'],
   ['onboard', 'config out'],
   ['baseline', 'run reason'],
@@ -44,13 +46,13 @@ const commandOptions = new Map([
   ['check', 'run url plan states browser repo fast'],
   ['derive-routes', 'plan repo out'],
   ['share', 'run state configuration out input'],
-  ['model-diagnose', 'run model language agent max-model-calls max-total-calls max-input-tokens max-output-tokens retry-reason preflight-only'],
+  ['model-diagnose', 'run model language agent max-model-calls max-total-calls max-input-tokens max-output-tokens retry-reason preflight-only probe-vision'],
   ['model-review', 'run model language agent max-model-calls max-total-calls max-input-tokens max-output-tokens resume-review retry-reason preflight-only probe-vision prescreen-unchanged'],
   ['review-budget', 'run input reason'],
   ['review-costs', 'run'],
   ['review-reconcile', 'run input'],
   ['review-normalize', 'run input out'],
-  ['repair-scope', 'run finding all diagnosis-hash'],
+  ['repair-scope', 'run finding all diagnosis-hash authorization'],
   ['finding-assess', 'run finding verdict note evidence'],
   ['skill', 'run skill repo'],
   ['diagnose', 'run rubric'],
@@ -131,13 +133,31 @@ async function cliWorkflowState(run) {
   }
 }
 
+async function deliverQuickReview(directory, options, context = {}) {
+  const {saveQuickReview} = await import('../packages/harness-core/quick-review.js');
+  const {buildRunReport} = await import('../packages/harness-core/report.js');
+  const input = options.input !== undefined ? JSON.parse(await readFile(required(options, 'input'), 'utf8')) : undefined;
+  const review = await saveQuickReview(directory, input);
+  const report = await buildRunReport({directory});
+  const {manifest} = await loadRun(directory);
+  console.log(JSON.stringify({run:directory, ...context, ...review, record:join(directory, manifest.quickReview.path), report:report.path}, null, 2));
+}
+
 async function main() {
   const [requestedCommand, ...rest] = process.argv.slice(2);
   const command = ['--help', '-h'].includes(requestedCommand) ? 'help' : requestedCommand;
+  if (command === 'ui') {
+    const {uiCommand,uiHelp} = await import('../packages/harness-core/ui-check.js');
+    if (['--help','-h'].includes(rest[0])) return console.log(uiHelp);
+    return uiCommand(argsOf('ui',rest));
+  }
   if (!command || command === 'help') {
     process.stdout.write(`HappyHands Harness v${runtime.version} (workflow schema 0.1)
 
+pnpm harness ui --url URL [--task TEXT] [--target CSS | --trigger CSS] [--before DIRECTORY]
 pnpm harness quickstart --repo DIRECTORY --url URL --task TEXT [--request TEXT] [--name TEXT] [--out DIRECTORY] [--browser chrome|msedge]
+pnpm harness quick-review --repo DIRECTORY --url URL --task TEXT [--name TEXT] [--out DIRECTORY] [--browser chrome|msedge]
+pnpm harness quick-review --run DIRECTORY [--input ASSESSMENT.json]
 pnpm harness init --spec FILE [--url URL] [--mode review|bootstrap] [--out DIRECTORY]
 pnpm harness start --config FILE [--out DIRECTORY]
 pnpm harness continue --run DIRECTORY --config FILE --reason TEXT [--out DIRECTORY]
@@ -151,13 +171,13 @@ pnpm harness experience --run DIRECTORY --phase context [--surface public-page|a
 pnpm harness experience --run DIRECTORY --phase audit|decision --input FILE
 pnpm harness check --run DIRECTORY [--url URL] [--plan FILE] [--states ID1,ID2] [--repo DIRECTORY] [--browser chrome|msedge] [--fast true]
 pnpm harness derive-routes --plan FILE --repo DIRECTORY [--out FILE]
-pnpm harness model-diagnose --run DIRECTORY [--model ID] [--language zh|en] [--agent ID] [--max-model-calls N] [--max-total-calls N] [--max-input-tokens N] [--max-output-tokens N] [--retry-reason TEXT] [--preflight-only true]
+pnpm harness model-diagnose --run DIRECTORY [--model ID] [--language zh|en] [--agent ID] [--max-model-calls N] [--max-total-calls N] [--max-input-tokens N] [--max-output-tokens N] [--retry-reason TEXT] [--preflight-only true] [--probe-vision true]
 pnpm harness model-review --run DIRECTORY [--model ID] [--language zh|en] [--agent ID] [--max-model-calls N] [--resume-review true] [--max-total-calls N] [--max-input-tokens N] [--max-output-tokens N] [--retry-reason TEXT] [--preflight-only true] [--probe-vision true] [--prescreen-unchanged true]
 pnpm harness review-costs --run DIRECTORY
 pnpm harness review-budget --run DIRECTORY --input POLICY.json --reason TEXT
 pnpm harness review-reconcile --run DIRECTORY --input RECEIPT-REFERENCE.json
 pnpm harness review-normalize --run DIRECTORY --input REVIEW.json --out NEW.json
-pnpm harness repair-scope --run DIRECTORY (--finding ID | --all true) [--diagnosis-hash SHA256]
+pnpm harness repair-scope --run DIRECTORY (--finding ID | --all true) [--diagnosis-hash SHA256] [--authorization TEXT]
 pnpm harness finding-assess --run DIRECTORY --finding ID --verdict defect|needs-evidence|not-issue --note TEXT --evidence EVIDENCE_ID
 pnpm harness skill --run DIRECTORY --skill ID [--repo DIRECTORY]
 pnpm harness diagnose --run DIRECTORY [--rubric FILE]
@@ -235,7 +255,13 @@ finding, and evaluate reports deterministic render checks without claiming an im
     }
     return;
   }
-  if(command==='quickstart'){
+  if (command === 'quick-review' && options.run !== undefined) {
+    if (Object.keys(options).some(key => !['run','input'].includes(key))) throw Error('Use --run with an existing capture or supply --repo, --url and --task for a new review.');
+    return deliverQuickReview(resolve(required(options, 'run')), options);
+  }
+  if(command==='quickstart' || command==='quick-review'){
+    const quick = command === 'quick-review';
+    if (quick && options.input !== undefined) throw Error('Inspect the captured originals first, then use quick-review --run DIRECTORY --input ASSESSMENT.json.');
     // Writes the three input files outside the repository, then runs the
     // ordinary start and baseline capture so nothing behaves differently.
     const {buildQuickstartInputs}=await import('../packages/harness-core/quickstart.js');
@@ -243,7 +269,7 @@ finding, and evaluate reports deterministic render checks without claiming an im
     const inputs=buildQuickstartInputs({repo:required(options,'repo'),url:required(options,'url'),task:required(options,'task'),name:options.name,request:options.request});
     const {populateCapturePlanSourceEntries}=await import('../packages/skill-core/route-entries.js');
     inputs.capturePlan=(await populateCapturePlanSourceEntries(inputs.capturePlan,inputs.config.repo)).plan;
-    const outputRoot=runOutputRoot(options);
+    const outputRoot=quick ? resolve(options.out || process.env.HAPPYHANDS_RUNS_DIR || join(homedir(), '.happyhands', 'runs')) : runOutputRoot(options);
     const inputDirectory=join(dirname(outputRoot),'inputs',new Date().toISOString().replace(/[:.]/g,'-'));
     await mkdir(inputDirectory,{recursive:true});
     const writeJson = async (name, value) => writeFile(join(inputDirectory, name), JSON.stringify(value, null, 2) + '\n');
@@ -255,6 +281,7 @@ finding, and evaluate reports deterministic render checks without claiming an im
     let capture={status:'captured'};
     try{await self('capture','--run',run,'--phase','before','--plan',join(inputDirectory,'capture-plan.json'),'--repo',inputs.config.repo,'--bind-evidence','true',...(options.browser?['--browser',options.browser]:[]));}
     catch(error){capture={status:'failed',error:String(error.stderr||error.message).trim().slice(-2000)};process.exitCode=1;}
+    if (quick) return deliverQuickReview(run, options, {inputs:inputDirectory,capture});
     console.log(JSON.stringify({run,inputs:inputDirectory,capture,next:`next --run ${run}`},null,2));return;
   }
   if(command==='start'){
@@ -283,7 +310,7 @@ finding, and evaluate reports deterministic render checks without claiming an im
   if(command==='repair-scope'){
     if(Boolean(options.finding)===(options.all==='true')||options.all!==undefined&&options.all!=='true')throw Error('Explicitly choose --finding ID or --all true within the user-authorized repair scope.');
     if(options['diagnosis-hash']!==undefined&&(!options.finding||!/^[0-9a-f]{64}$/.test(options['diagnosis-hash'])))throw Error('--diagnosis-hash requires --finding and a SHA-256 digest.');
-    console.log(JSON.stringify(await saveRepairScope(required(options,'run'),{findingId:options.finding,expectedDiagnosisHash:options['diagnosis-hash']}),null,2));return;
+    console.log(JSON.stringify(await saveRepairScope(required(options,'run'),{findingId:options.finding,expectedDiagnosisHash:options['diagnosis-hash'],authorization:options.authorization}),null,2));return;
   }
   if(['review-budget','review-costs','review-reconcile'].includes(command)){
     const {configureReviewCosts,reviewCostReport,reconcileReviewCall}=await import('../packages/harness-core/review-costs.js');
@@ -451,7 +478,8 @@ finding, and evaluate reports deterministic render checks without claiming an im
     const state = await cliWorkflowState(run);
     let authorizedFinding;
     if (options['authorized-finding'] !== undefined) {
-      if (state.stage !== 'awaiting-confirmation') throw Error('--authorized-finding is only for the current unconfirmed diagnosis.');
+      if (state.stage !== 'awaiting-confirmation' && state.completionKind !== 'review') throw Error('--authorized-finding is only for the current unconfirmed diagnosis.');
+      if (state.completionKind === 'review') state.stage = 'awaiting-confirmation';
       const id = required(options,'authorized-finding');
       const {diagnosisHash,unassessed,selected} = await readRepairCandidates(run, id,{allowUnassessed:true});
       authorizedFinding = {id, diagnosisHash,assessmentRequired:unassessed.length>0,evidenceId:selected[0].evidenceRefs[0]};
@@ -460,7 +488,7 @@ finding, and evaluate reports deterministic render checks without claiming an im
     const { hasPendingSelfExecution } = await import('../packages/harness-core/runner.js');
     const pendingSelf = state.stage === 'needs-execution' && await hasPendingSelfExecution(directory);
     let reviewCallCeiling;
-    if (state.stage === 'needs-visual-qa' && manifest.experiencePolicy === CURRENT_EXPERIENCE_POLICY) {
+    if (['needs-diagnosis','diagnosis-needs-evidence','needs-visual-qa'].includes(state.stage) && manifest.experiencePolicy === CURRENT_EXPERIENCE_POLICY) {
       const {reviewCostReport} = await import('../packages/harness-core/review-costs.js');
       reviewCallCeiling = (await reviewCostReport(directory)).policy.maxCalls;
     }
@@ -587,8 +615,8 @@ finding, and evaluate reports deterministic render checks without claiming an im
     const evaluation = bootstrap
       ? evaluateFirstRender(run.manifest.captures.after)
       : evaluateCaptures(run.manifest.captures.before, run.manifest.captures.after);
-    await saveEvaluation(directory, evaluation);
-    process.stdout.write(JSON.stringify(evaluation, null, 2) + '\n');
+    const saved = await saveEvaluation(directory, evaluation);
+    process.stdout.write(JSON.stringify(saved.evaluation, null, 2) + '\n');
   } else if (command === 'check') {
     if (options.fast !== undefined && !['true', 'false'].includes(options.fast)) throw Error('--fast must be true or false.');
     const { runFastCheck } = await import('../packages/harness-core/fast-check.js');

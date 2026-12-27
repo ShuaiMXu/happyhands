@@ -4,7 +4,22 @@ The [source CLI](../README.md#run-from-source) and the [installed Skill](lightwe
 
 For an existing product, start with one task and its rendered baseline. For a new surface, record why no baseline exists, approve the design foundation and assess the first render against it. A separate video workflow uses timestamped media evidence and requires independent playback review.
 
-## Core model
+## Default UI check
+
+For a local preview the installed command takes a direct path.
+
+```text
+URL + optional component selector → desktop and phone → offline report
+  └─ user requested a fix → scoped edit by the coding agent → one matched comparison
+```
+
+`ui-check.js` measures the rendered page. `ui-dialog.js` runs only for an explicitly supplied safe trigger. `ui-report.js` shares image rendering and styles with the full report. The compact distribution installs only Playwright Core, uses a local Chrome or Edge and has no model adapter, account setup or repository configuration. It does not grant edit authority.
+
+Use `ui --url URL --target CSS` for a component. For a dialog choose `--trigger CSS` instead. Reuse the same arguments and add `--before DIRECTORY` to inspect changes. Each directory contains the local images, measurements and HTML report. An incomplete capture leaves an evidence gap. Treat these as local diagnostics, never as an independent review or a human decision.
+
+## Full workflow
+
+Use this path for shared changes, independent assessment, high-risk actions, or existing run records. A local UI check does not create or advance a formal run.
 
 ```text
 Product repository + task + preview

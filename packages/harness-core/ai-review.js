@@ -1,22 +1,24 @@
 import {buildGuidanceReadingPlan} from '../skill-core/guidance-reading-plan.js';
-import {assertVisualInput,defaultModelAgent} from './api-models.js';
+import {defaultModelAgent} from './api-models.js';
 import {assertCriterionFiles,criterionSourceChanges} from './criterion-source-evidence.js';
 import {CURRENT_EXPERIENCE_POLICY} from './experience-contract.js';
+import {runVisionTransportProbe} from './vision-probe.js';
 import {reviewBatchKey} from './review-batch-key.js';
-import {reserveReviewCall,settleReviewCall,reviewUsageCollector,reviewCostReport,assertCostPolicy,estimateImageInputTokens,estimateTextTokens} from './review-costs.js';
+import {reserveReviewCall,settleReviewCall,reviewUsageCollector,reviewCostReport,assertCostPolicy,estimateImageInputTokens,estimateTextTokens,detectBase64ImageInText} from './review-costs.js';
+import {mapReviewReferences} from './review-reference-normalization.js';
 import {readReviewBatch,saveReviewBatch} from './review-batch-cache.js';
 import {pageStructurePrompt,aggregateStructureReviews} from './page-structure-review.js';
 import {confirmedRepairImpact,experienceFor,experienceGuidanceProfile,EXPERIENCE_INSTRUCTIONS} from './experience-orchestration.js';
 import {designSourceContext} from './design-sources.js';
 import {readRemediation,methodReviewPrompt,aggregateMethodChecks} from './remediation.js';
-import {readVerificationEvidence,readVerificationFile,verificationHash} from './verification.js';
+import {readVerificationEvidence,readVerificationFile} from './verification.js';
 import {readIncrementalCapturePlan} from './incremental-capture.js';
 import {readVisualReviewBinding} from './visual-review-binding.js';
 import {projectMemoryForReview,verifyReviewMemory} from './project-memory.js';
 import {visualReviewFor} from './workflow.js';
 import {reviewOrder,captureReviewStage} from '../experience-core/review-order.js';
 import {stageDesignGuidance,designGuidancePrompt,verifyDesignGuidanceSnapshot} from '../skill-core/design-guidance.js';
-import {readFile,writeFile,mkdir,mkdtemp,realpath} from 'node:fs/promises';
+import {readFile,writeFile,mkdir,realpath} from 'node:fs/promises';
 import {join,relative} from 'node:path';
 import {createHash} from 'node:crypto';
 import {captureEntries,captureKey} from './capture-state.js';
@@ -117,7 +119,13 @@ async function reviewBatch(directory, run, {cwd,signal,generate,language='zh',pu
   const effectivePrompt=reviewPrompt+comparisonInstructions+criterionInstructions;
   await writeFile(join(cwd,'review-prompt.txt'),effectivePrompt);
   await writeFile(join(cwd,'review-provenance.json'),JSON.stringify({designGuidancePacks:design.metadata,rubricId:designLanguageRubric.id,rubricVersion:designLanguageRubric.version,rubricHash,promptHash:hash(effectivePrompt),contextHash:hash(JSON.stringify(context)),screenshotHashes},null,2));
-  const cacheKey=reviewBatchKey({plannedInputs,resumeIdentity,modelIdentity,prompt:effectivePrompt,context,screenshotHashes,fullCaptures:plannedManifest.captures,fullPlan:plannedManifest.plan,confirmation:plannedManifest.confirmation,scope:plannedManifest.experienceAudit,decision:plannedManifest.designDecision},cwd);
+  // Regional sessions cannot see unrelated image bytes. Their local originals,
+  // confirmed scope, complete plan, metadata and instructions remain bound.
+  // Cross-region review depends on every original and validated regional result.
+  const scopedInputs=purpose==='regional-batch' && plannedInputs
+    ? {...plannedInputs,hashes:screenshotHashes,dimensions:Object.fromEntries(Object.keys(screenshotHashes).map(ref=>[ref,plannedInputs.dimensions[ref]]))}
+    : plannedInputs;
+  const cacheKey=reviewBatchKey({plannedInputs:scopedInputs,resumeIdentity,modelIdentity,prompt:effectivePrompt,context,screenshotHashes,fullCaptures:plannedManifest.captures,fullPlan:plannedManifest.plan,confirmation:plannedManifest.confirmation,scope:plannedManifest.experienceAudit,decision:plannedManifest.designDecision},cwd);
   for(const [path,expected] of Object.entries(plannedInputs?.hashes||{}))if(hash(await readVerificationFile(directory,path,24*1024*1024))!==expected)throw Error('Screenshot changed during AI review; planned inputs no longer match before model invocation.');
   await verifyDesignGuidanceSnapshot(cwd,design);
   const cached=resumeIdentity?await readReviewBatch(directory,cacheKey):null;
@@ -130,17 +138,21 @@ async function reviewBatch(directory, run, {cwd,signal,generate,language='zh',pu
     const invoke=generate.prepare ? await generate.prepare(command,argv) : options=>generate(command,argv,options);
     signal.throwIfAborted();
     if(invocationBudget){assertReviewCallBudget(invocationBudget.limit,invocationBudget.started+1);invocationBudget.started++;}
-    callId=await reserveReviewCall(directory,{key:cacheKey,stage:purpose+':'+reviewStage,policy:costPolicy,modelIdentity:{...modelIdentity,...(resumeIdentity?{runtimeHash:hash(JSON.stringify(resumeIdentity))}: {})},deduplicate:!!resumeIdentity,retryReason});
+    callId=await reserveReviewCall(directory,{key:cacheKey,stage:purpose+':'+reviewStage,policy:costPolicy,imageCount:evidence.length+annotations.length,modelIdentity:{...modelIdentity,...(resumeIdentity?{runtimeHash:hash(JSON.stringify(resumeIdentity))}: {})},deduplicate:!!resumeIdentity,retryReason});
     const usage=reviewUsageCollector();let failure=null;
     try{await invoke({cwd,input:effectivePrompt,signal,onOutput:(chunk,stream)=>{
       if(stream!=='stderr')usage.push(chunk);
       events=(events+chunk).slice(-4*1024*1024);
     }});
-      if(resumeIdentity){const resultPath=await realpath(join(cwd,'review-result.json'));if(relative(await realpath(cwd),resultPath)!=='review-result.json')throw Error('Invalid AI review output path');const raw=await readVerificationFile(cwd,'review-result.json',1024*1024);if(raw.length>1024*1024)throw Error('AI review output too large');batchRecord=await saveReviewBatch(directory,cacheKey,raw.toString('utf8'),callId);}
+      if(usage.hasBase64TextLeak())throw Error('Visual review event stream contained base64-encoded PNG bytes in plain text. Verify adapter image delivery.');
+      if(resumeIdentity){
+        const raw=await readVerificationFile(cwd,'review-result.json',1024*1024);
+        if(detectBase64ImageInText(raw))throw Error('Visual review contained base64-encoded PNG bytes in plain text.');
+        batchRecord=await saveReviewBatch(directory,cacheKey,raw.toString('utf8'),callId);
+      }
     }
     catch(error){failure=error;throw error;}
     finally{const measured=usage.finish();await writeFile(join(cwd,'agent-events.jsonl'),events);await settleReviewCall(directory,callId,{usage:measured,outcome:failure?(measured?'failed':'uncertain'):'completed',error:failure?String(failure.message).slice(0,2000):null});}
-    if(usage.hasBase64TextLeak())throw Error('Visual review event stream contained base64-encoded PNG bytes in plain text; aborting to prevent image-in-text token inflation. Verify adapter image flag.');
   }
   signal.throwIfAborted();
   if(JSON.stringify(context.selectedDesignSources)!==JSON.stringify(await designSourceContext(await loadRun(directory))))throw Error('Selected design sources changed during AI review.');
@@ -150,7 +162,16 @@ async function reviewBatch(directory, run, {cwd,signal,generate,language='zh',pu
   if(JSON.stringify(incrementalCapture)!==JSON.stringify(await readIncrementalCapturePlan(await loadRun(directory))))throw Error('Incremental capture scope changed during AI review.');
   const file=await realpath(join(cwd,'review-result.json'));if(relative(await realpath(cwd),file)!=='review-result.json')throw new Error('Invalid AI review output path');
   const bytes=await readVerificationFile(cwd,'review-result.json',1024*1024);if(bytes.length>1024*1024)throw new Error('AI review output too large');
-  const result=JSON.parse(bytes.toString('utf8'));
+  if(detectBase64ImageInText(bytes))throw Error('Visual review contained base64-encoded PNG bytes in plain text.');
+  const rawResult=JSON.parse(bytes.toString('utf8'));
+  const {review:result,provenance}=mapReviewReferences(rawResult,run.manifest);
+  if(provenance.changes.length){
+    const normalized=JSON.stringify(result,null,2)+'\n';
+    await writeFile(join(cwd,'review-normalized.json'),normalized);
+    await writeFile(join(cwd,'review-normalized.provenance.json'),JSON.stringify({
+      ...provenance,rawInputBytesHash:hash(bytes),normalizedOutputBytesHash:hash(normalized)
+    },null,2));
+  }
   const verdict=readResponsibilityVerdict(result,context.reviewResponsibility);
   assertBrandAssessments(result,context.designSystem);
   const review={schemaVersion:'0.1',skillId:'visual-qa-evaluator',reviewer:{type:'model',name:(modelIdentity.adapter==='codex-exec'?'Codex':modelIdentity.adapter)+' independent visual review',version:`${CURRENT_VISUAL_REVIEW_PROTOCOL}; role-contract@1; design=${design.metadata.bundleHash}; rubric=${designLanguageRubric.version}; sha256=${rubricHash}`},reviewedAt:batchRecord?.generatedAt||new Date().toISOString(),verdict,screenshotRefs:result.screenshotRefs,findings:result.findings,rationale:result.rationale,limitations:result.limitations,attachmentRefs:annotations.map(item=>item.id),...(verificationRecords.length?{verificationDigest:run.manifest.verificationEvidence.digest,verificationRefs:result.verificationRefs}:{}),...(run.retryAttempt?{attempt:run.retryAttempt}:{}),...(result.findingResolutions?{findingResolutions:result.findingResolutions}:{})};
@@ -194,60 +215,6 @@ export function visualReviewBatches(manifest) {
   }
   if(count)batches.push(current);
   return batches;
-}
-
-async function runVisionTransportProbe(directory, options, probePath, probeHash) {
-  options.signal?.throwIfAborted();
-  await mkdir(options.cwd, { recursive: true });
-  const probeDir = await mkdtemp(join(options.cwd, 'vision-probe-'));
-  const subDir = probePath.split('/')[0];
-  await mkdir(join(probeDir, subDir), { recursive: true });
-  const bytes = await readVerificationFile(directory, probePath, 24 * 1024 * 1024);
-  if (verificationHash(bytes) !== probeHash) throw Error('Vision probe input changed after planning.');
-  const dims = pngDimensions(bytes);
-  const localImg = join(probeDir, probePath);
-  await writeFile(localImg, bytes);
-  const resultPath = join(probeDir, 'probe-result.json');
-  const args = ['exec', '-C', probeDir, '--skip-git-repo-check', '--ephemeral', '-s', 'read-only', '-c', 'project_doc_max_bytes=0', '--json', '-o', resultPath, '-i', localImg, '--', '-'];
-  const prompt = `Check the single attached PNG via native image input. Return only JSON with inspected (boolean), reference (${JSON.stringify(probePath)}), width and height (original pixel dimensions as integers). If unavailable, set inspected to false. Do not guess, use tools or emit image bytes.\n`;
-  const command = process.env.WORKBENCH_CODEX || 'codex';
-  if (!options.generate.prepare && options.generate.visualCapability) assertVisualInput(await options.generate.visualCapability(undefined, probeDir));
-  const invoke = options.generate.prepare ? await options.generate.prepare(command, args) : launchOpts => options.generate(command, args, launchOpts);
-  options.signal?.throwIfAborted();
-  const modelIdentity = invoke.model ? {...options.modelIdentity, model: invoke.model} : options.modelIdentity || null;
-  const probeKey = verificationHash({ kind: 'vision-probe@1', probePath, probeHash, modelIdentity });
-  const callId = await reserveReviewCall(directory, { key: probeKey, stage: 'review:vision-probe', policy: options.costPolicy, modelIdentity, retryReason: options.retryReason });
-  const usage = reviewUsageCollector();
-  let events = '', failure = null;
-  try {
-    await invoke({
-      cwd: probeDir,
-      input: prompt,
-      signal: options.signal,
-      onOutput: (chunk, stream) => {
-        if (stream !== 'stderr') usage.push(chunk);
-        events = (events + chunk).slice(-1024 * 1024);
-      }
-    });
-  } catch (error) {
-    failure = error;
-    throw error;
-  } finally {
-    const measured = usage.finish();
-    await writeFile(join(probeDir, 'probe-events.jsonl'), events);
-    await settleReviewCall(directory, callId, { usage: measured, outcome: failure ? (measured ? 'failed' : 'uncertain') : 'completed', error: failure ? String(failure.message).slice(0, 2000) : null });
-  }
-  if (usage.hasBase64TextLeak()) {
-    throw Error('Vision probe detected base64-encoded PNG bytes in plain text output; fix the image input adapter before running full visual review.');
-  }
-  const parsed = JSON.parse(await readVerificationFile(probeDir, 'probe-result.json', 16 * 1024));
-  if (!parsed || parsed.inspected !== true || parsed.reference !== probePath ||
-      parsed.width !== dims.width || parsed.height !== dims.height) {
-    throw Error('Vision probe could not confirm the attached PNG reference and exact pixel dimensions.');
-  }
-  return { status: 'vision-probe-passed', scope: 'attachment-metadata-only', visual: 'not-reviewed',
-    assurance: 'The response matched the PNG reference and dimensions. This does not prove that the model saw or reviewed the image.',
-    probedOriginal: probePath, sha256: probeHash, dimensions: dims, callId, usage: usage.finish() };
 }
 
 async function saveNativeReviewPlan(directory,options,{regionalCalls,crossCalls,unchangedCandidates=[]}){
@@ -328,7 +295,9 @@ export async function runAiVisualReview(directory, options) {
     if(!firstOriginal)throw Error('Vision probe requires at least one captured original screenshot.');
     assertReviewCallBudget(options.maxModelCalls,1);
     assertGoalBoundCallCeiling(run,options,{costs:await reviewCostReport(directory)});
-    return runVisionTransportProbe(directory,options,firstOriginal,inputHashes[firstOriginal]);
+    return runVisionTransportProbe(directory,options,firstOriginal,inputHashes[firstOriginal],{
+      verificationRecord:verification.records[0], attachmentId:run.manifest.reviewAttachments?.[0]?.id
+    });
   }
   const counterSources=new Set((run.manifest.reviewAttachments||[]).filter(item=>run.retryAttempt?.evidenceIds?.includes(item.id)).map(item=>item.screenshot));
   run.counterCaptures=['before','after'].flatMap(phase=>captureEntries(run.manifest.captures[phase]).filter(entry=>counterSources.has(entry.screenshot)).map(entry=>({phase,entry})));

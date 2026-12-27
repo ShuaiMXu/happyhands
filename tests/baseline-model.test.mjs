@@ -86,6 +86,14 @@ test('a failed second diagnosis batch resumes within one remaining call, with no
  assert.equal(failed.modelDiagnosis.status,'failed');
  assert.ok(!failed.findings.some(item=>item.id.startsWith('MODEL-')));
  const retry={...options,retryReason:'Retry failed batch only',maxModelCalls:1};
+ const preview=await headlessModel({...retry,maxModelCalls:0,preflightOnly:true});
+ assert.deepEqual(preview.plan.reusableBatches,[1]);
+ assert.equal(preview.plan.plannedModelCalls,1);
+ assert.equal(preview.plan.batches[0].originals.length,24);
+ assert.equal(preview.plan.batches[1].originals.length,1);
+ assert.equal(preview.plan.budget.remainingCalls,1);
+ assert.match(preview.plan.budget.blockers[0],/budget exceeded/);
+ assert.equal((await reviewCostReport(directory)).totals.calls,2);
  await assert.rejects(headlessModel({...retry,retryReason:undefined}),/explicit retry reason/);
  await assert.rejects(headlessModel({...retry,costPolicy:{maxCalls:4}}),/Budget changes/);
  assert.deepEqual(batches,[1,2]);
@@ -100,6 +108,11 @@ test('a failed second diagnosis batch resumes within one remaining call, with no
  assert.equal(report.totals.calls,3);
  assert.equal(report.totals.inputTokens,300);
  assert.equal(report.totals.outputTokens,30);
+ const complete=await headlessModel({...options,maxModelCalls:0,preflightOnly:true});
+ assert.deepEqual(complete.plan.reusableBatches,[1,2]);
+ assert.equal(complete.plan.plannedModelCalls,0);
+ assert.equal(complete.plan.estimatedInputTokens.totalFirstPass.estimated,0);
+ assert.deepEqual(complete.plan.budget.blockers,[]);
  await assert.rejects(headlessModel({...retry,maxModelCalls:2}),/budget exhausted/);
  assert.deepEqual(batches,[1,2,2]);
 });
@@ -119,10 +132,18 @@ test('a partial diagnosis cannot reuse changed inputs, another runtime or tamper
  const changed=async overrides=>assert.rejects(diagnoseBaseline(directory,base,{...retry,...overrides}),/2 planned batch/);
  await changed({modelIdentity:{adapter:'fixture',model:'other'}});
  await changed({language:'en'});
- const path=join(directory,'before/state-24--desktop.png');
+ const path=join(directory,'before/state-0--desktop.png');
  await writeFile(path,Buffer.concat([png,Buffer.from('different')]));
  await changed({});
  await writeFile(path,png);
+ // An uninspected image may change in this unbound legacy fixture. The first
+ // session has never seen it and can still be reused against its own evidence.
+ const last=join(directory,'before/state-24--desktop.png');
+ await writeFile(last,Buffer.concat([png,Buffer.from('different')]));
+ const preview=await diagnoseBaseline(directory,base,{...retry,preflightOnly:true});
+ assert.deepEqual(preview.plan.reusableBatches,[1]);
+ assert.equal(preview.plan.plannedModelCalls,1);
+ await writeFile(last,png);
  const [ref]=Object.values((await loadRun(directory)).manifest.reviewBatchResults);
  await writeFile(join(directory,ref.path),'{}');
  await assert.rejects(diagnoseBaseline(directory,base,retry),/Cached review batch changed/);
@@ -131,6 +152,53 @@ test('a partial diagnosis cannot reuse changed inputs, another runtime or tamper
  await writeFile(join(directory,'run.json'),JSON.stringify(manifest));
  await assert.rejects(diagnoseBaseline(directory,base,{...retry,maxModelCalls:2}),/missing from recovery/);
  assert.equal(calls,2);
+});
+
+test('a diagnosis probe is a separate paid call, including on an already diagnosed run',async t=>{
+ const {run:{directory}}=await fixture(t);
+ const options={directory,phase:'diagnosis',agent:'codex',inspectCodex,probeVision:true,
+  maxModelCalls:1,costPolicy:{maxCalls:2},generate:async(_cmd,args,{onOutput})=>{
+   onOutput(receipt);
+   await writeFile(args[args.indexOf('-o')+1],JSON.stringify({inspected:true,width:1,height:1,reference:'before/desktop.png'}));
+  }};
+ await assert.rejects(headlessModel({...options,preflightOnly:true}),/mutually exclusive/);
+ await assert.rejects(headlessModel({...options,maxModelCalls:0}),/budget exceeded/);
+ assert.equal(await readReviewCosts(directory),null);
+ await headlessModel({...options,probeVision:false,generate:async(_cmd,_args,{cwd,onOutput})=>{onOutput(receipt);await batchResponse(cwd);}});
+ const saved=await readFile(join(directory,'diagnosis.json'));
+ assert.equal((await headlessModel(options)).status,'vision-probe-passed');
+ assert.deepEqual(saved,await readFile(join(directory,'diagnosis.json')));
+ const {byStage,totals}=await reviewCostReport(directory);
+ assert.equal(byStage.diagnosis.probes,1);
+ assert.equal(byStage.diagnosis.plannedImages,2);
+ assert.equal(totals.calls,2);
+ await assert.rejects(headlessModel(options),/budget exhausted/);
+});
+
+test('diagnosis plans all new calls before spending, and permits zero budget to preflight',async t=>{
+ const {run,cwd}=await multiOriginalFixture(t,25),{directory}=run;
+ const options={cwd,costPolicy:{maxCalls:1},generate:()=>assert.fail('Must not invoke the model')};
+ const base=diagnoseRun({run});
+ const {plan}=await diagnoseBaseline(directory,base,{...options,preflightOnly:true,maxModelCalls:0});
+ assert.equal(plan.batchCount,2);
+ assert.equal(plan.budget.maxModelCalls,0);
+ assert.equal(plan.budget.maxTotalCalls,1);
+ assert.equal(plan.budget.blockers.length,2);
+ await assert.rejects(diagnoseBaseline(directory,base,options),/budget exhausted/);
+ assert.equal(await readReviewCosts(directory),null);
+});
+
+test('goal-bound diagnosis requires a call ceiling before invoking a probe or model',async t=>{
+ const {run,cwd}=await fixture(t);
+ run.manifest.experiencePolicy='task-design-review@2';
+ await writeFile(join(run.directory,'run.json'),JSON.stringify(run.manifest));
+ const options={cwd,generate:()=>assert.fail('Must not invoke the model')};
+ const base=diagnoseRun({run});
+ const {plan}=await diagnoseBaseline(run.directory,base,{...options,preflightOnly:true});
+ assert.match(plan.budget.blockers[0],/explicit call ceiling/);
+ for(const probeVision of [true,false])
+   await assert.rejects(diagnoseBaseline(run.directory,base,{...options,probeVision}),/explicit call ceiling/);
+ assert.equal(await readReviewCosts(run.directory),null);
 });
 
 test('large baselines account for all originals through bounded, source-bound batches',async t=>{

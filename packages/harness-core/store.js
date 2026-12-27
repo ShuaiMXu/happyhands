@@ -12,8 +12,10 @@ import {judgmentHash,readJudgmentWithdrawal,JUDGMENT_WITHDRAWAL} from './judgmen
 import {stageProjectMemory,projectMemoryBrief,projectMemoryForReview,readRunMemoryExceptions,projectMemoryDigest,verifyProjectMemory} from './project-memory.js';
 import {readVerificationEvidence,verificationHash} from './verification.js';
 import { captureEntries } from './capture-state.js';
+import {repairRoute, replayTargetedChange} from './repair-routing.js';
 import { assertVisualReview } from './visual-review.js';
 import {assertCriterionFiles} from './criterion-source-evidence.js';
+import {assertDesignReviewEvidence} from './design-review-evidence.js';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { execFile } from 'node:child_process';
 import { randomUUID, createHash } from 'node:crypto';
@@ -646,7 +648,7 @@ export async function saveDiagnosisReport(directory, {html, diagnosisHash}) {
   return withRunLock(directory, async () => {
     const run = await loadRun(directory);
     const state = workflowState(run.manifest);
-    if (!(state.stage === 'needs-diagnosis-report' || state.stage === 'complete' && state.completionKind === 'diagnosis') || run.manifest.diagnosisState?.hash !== diagnosisHash) {
+    if (!(state.stage === 'needs-diagnosis-report' || state.stage === 'complete' && ['diagnosis','review'].includes(state.completionKind)) || !diagnosisHash || run.manifest.diagnosisState?.hash !== diagnosisHash) {
       throw Error('Diagnosis changed before report delivery. Reload the current diagnosis.');
     }
     await writeFile(join(run.directory, 'report.html'), html, 'utf8');
@@ -684,6 +686,23 @@ export async function loadRun(directory) {
     await continuationBrief(run);
   }
   manifest.diagnosisState = manifest.confirmation ? null : await diagnosisState(run);
+  if (manifest.quickReview && !manifest.experienceAudit && !manifest.diagnosis && !manifest.confirmation) {
+    const delivered = manifest.quickReport;
+    if (delivered && delivered.hash === manifest.quickReview.hash) {
+      try {
+        if (verificationHash(await readFile(join(root,'report.html'))) !== delivered.sha256) delete manifest.quickReport;
+      } catch (error) {
+        if (error.code !== 'ENOENT') throw error;
+        delete manifest.quickReport;
+      }
+    }
+  }
+  const report = manifest.diagnosisReport;
+  if (readOnlyOrigin(manifest) && manifest.diagnosisState?.hash &&
+      report?.diagnosisHash === manifest.diagnosisState.hash && report.path === 'report.html') {
+    try { manifest.diagnosisState.reportDelivered = verificationHash(await readFile(join(root, report.path))) === report.sha256; }
+    catch (error) { if (error.code !== 'ENOENT') throw error; }
+  }
   return run;
 }
 
@@ -869,10 +888,17 @@ export async function saveReviewAttachment(directory, { screenshot, fingerprint,
 export async function saveVisualReview(directory, review, { screenshotHashes = {} } = {}) {
   return withRunLock(directory, async () => {
     const run = await loadRun(directory);
-    if(review.skillId==='visual-qa-evaluator')await experienceFor(run,'decision');
+    const experience=review.skillId==='visual-qa-evaluator'?await experienceFor(run,'decision'):null;
     const verification=await readVerificationEvidence(directory,run.manifest);
     assertVisualReview(review, {...run.manifest,verificationRecords:verification.records});
-    await assertCriterionFiles(run,review);
+    const traceDesign=experience && run.manifest.designDecision.traceDesign && review.verdict==='pass';
+    const extractions=run.manifest.designSystemExtractions;
+    const changes=await assertCriterionFiles(run,review,{includeChanges:traceDesign && Boolean(extractions?.before)!==Boolean(extractions?.after)});
+    // The original Run has private methods and decision records. Verify them
+    // before binding the review without copying them into a public export.
+    if(traceDesign){
+      assertDesignReviewEvidence({...run.manifest,verificationRecords:verification.records},review,experience,await designSystemContext(run),changes);
+    }
     const expectedHashes={...screenshotHashes};
     for (const id of review.attachmentRefs || []) {
       const attachment = run.manifest.reviewAttachments.find(item => item.id === id);
@@ -908,7 +934,7 @@ export async function captureOnce(directory, phase, operation) {
   return withLedgerLock(directory, `capture-${phase}.lock`, async () => {
     const {manifest} = await loadRun(directory);
     if (manifest.captures[phase]) throw new Error(`${phase} is already captured; start a new run for another comparison.`);
-    return operation();
+    return operation(manifest);
   }, {maxAttempts: 1, intervalMs: 0});
 }
 
@@ -971,6 +997,7 @@ async function verifiedRepairRequest(run, {replayAll = false} = {}) {
       confirmation.authority !== 'user-delegated' || confirmation.at !== request.requestedAt) {
     throw Error('The delegated repair confirmation changed. Start a fresh review.');
   }
+  if (readOnlyOrigin(run.manifest) && (request.selection !== 'single' || !request.authorization?.trim())) throw Error('Missing authorization for this read-only review.');
   if (request.assessmentHash !== run.manifest.findingAssessments?.hash) throw Error('Repair candidate assessments changed after scope selection.');
   if (!request.diagnosisHash || !request.findingIds?.length || JSON.stringify(request.findingIds) !== JSON.stringify(reference.findingIds)) throw Error('Invalid repair scope.');
   // Older requests recorded only the effective IDs. Recompute the entire
@@ -995,7 +1022,9 @@ export async function savePlan(directory, findingId) {
     if(run.manifest.patternAdmissions?.length&&!run.manifest.foundationApproval)throw Error('Review staged patterns and approve a Foundation version before planning.');
     if(run.manifest.executionContext)throw Error('The execution context is locked. Start a new review to change its plan.');
     const experience=await experienceFor(run,'decision');
-    const experienceBrief=experience?'\n\n## Task and design decision (operator reasoning to challenge, not user authority)\nRead applied complete method paths relative to this immutable Run: '+run.directory+'\n'+EXPERIENCE_INSTRUCTIONS+'\n'+JSON.stringify(experience)+'\n':'';
+    const route = experience?.decision && experience.audit.task.goal ? repairRoute(run.manifest,experience) : null;
+    const experienceBrief=experience?'\n\n## Task and design decision (operator reasoning to challenge, not user authority)\nRead applied complete method paths relative to this immutable Run: '+run.directory+'\n'+EXPERIENCE_INSTRUCTIONS+'\n'+JSON.stringify(experience)+'\n'+
+      (route ? '\n## Verification scope\nOnly edit the user-authorized finding. Stop if it requires changes outside that scope.\n'+JSON.stringify(route)+'\n' : ''):'';
     const selectedDesignSources = await designSourceBrief(run);
     const bootstrap = run.manifest.mode === 'bootstrap';
     if (run.manifest.captures.after) throw new Error(`Cannot revise the plan after the ${bootstrap ? 'first render' : 'comparison'} capture.`);
@@ -1037,11 +1066,12 @@ export async function savePlan(directory, findingId) {
     const remediation=await stageRemediation(run,findingId);
     const {continuationBrief}=await import('./continue-review.js');
     const predecessorContext=await continuationBrief(run);
-    const brief = codexBrief(run.spec, findingId) + confirmedScope + componentReuseBrief(reuse) + designSystemBrief(designSystem) + (run.manifest.foundationApproval ? `\n\nApproved Foundation version: ${run.manifest.foundationApproval.foundationVersion}\nApproval artifact: ${run.manifest.foundationApproval.path}\n` : '')+projectMemoryBrief(memory)+captureScope+requestContext+await experienceCaseBrief(run)+predecessorContext+experienceBrief+selectedDesignSources;
+    const brief = codexBrief(run.spec, findingId) + confirmedScope + componentReuseBrief(reuse) + designSystemBrief(designSystem,experience) + (run.manifest.foundationApproval ? `\n\nApproved Foundation version: ${run.manifest.foundationApproval.foundationVersion}\nApproval artifact: ${run.manifest.foundationApproval.path}\n` : '')+projectMemoryBrief(memory)+captureScope+requestContext+await experienceCaseBrief(run)+predecessorContext+experienceBrief+selectedDesignSources;
     await writeFile(join(run.directory, EXECUTION_BRIEF), brief, 'utf8');
     run.manifest.findingId = findingId;
     run.manifest.plan = { path: EXECUTION_BRIEF, kind: 'fix', ...(remediation?{remediation}:{}), briefHash: createHash('sha256').update(brief).digest('hex'), confirmationHash: projectMemoryDigest(run.manifest.confirmation), componentReuse: {path: reusePath, findingId, status: reuse.status}, createdAt: new Date().toISOString() };
     if(experience)run.manifest.plan.experience={auditHash:experience.auditHash,decisionHash:experience.decisionHash};
+    if(route)run.manifest.plan.repairRoute=route;
     if(run.manifest.repair)run.manifest.plan.repairRequestHash=run.manifest.repair.hash;
     if(selectedDesignSources)run.manifest.plan.designSourcesDigest=designSourcesDigest(designSourceRefs(run));
     if(incrementalCapture)run.manifest.plan.incrementalCapturePlan=run.manifest.onboarding.incrementalCapturePlan;
@@ -1084,6 +1114,7 @@ export async function saveRunMemoryException(directory,input) {
 export async function readVerifiedExecutionPlan(run) {
   const experience=await experienceFor(run,'decision');
   if(experience&&JSON.stringify(run.manifest.plan.experience)!==JSON.stringify({auditHash:experience.auditHash,decisionHash:experience.decisionHash}))throw Error('Execution design decision changed.');
+  if(run.manifest.plan.repairRoute && verificationHash(run.manifest.plan.repairRoute)!==verificationHash(repairRoute(run.manifest,experience)))throw Error('Repair route changed. Regenerate the plan.');
   await verifiedRepairRequest(run);
   if(run.manifest.plan?.repairRequestHash!==run.manifest.repair?.hash)throw Error('Repair plan no longer matches its request.');
   const refs=designSourceRefs(run);
@@ -1179,13 +1210,22 @@ export async function saveFindingAssessment(directory,{findingId,verdict,note,ev
   });
 }
 
-export async function saveRepairScope(directory, { findingId, expectedDiagnosisHash } = {}) {
+const readOnlyOrigin = manifest => Boolean(manifest.quickReview || manifest.experienceAudit?.goal?.kind === 'review');
+
+export async function saveRepairScope(directory, { findingId, expectedDiagnosisHash, authorization } = {}) {
   return withRunLock(directory, async () => {
     const run = await loadRun(directory);
     assertBeforeExecution(run.manifest);
     const selection = findingId ? 'single' : 'all';
+    if (authorization !== undefined && (typeof authorization !== 'string' || !authorization.trim() || authorization.length > 4000)) {
+      throw Error('Supply the specific user authorization in at most 4000 characters.');
+    }
+    if (readOnlyOrigin(run.manifest) && (!findingId || !authorization?.trim())) {
+      throw Error('This is a read-only review. After the user requests a repair, use --finding ID --authorization TEXT. Batch authorization is unavailable.');
+    }
     const prior = await verifiedRepairRequest(run, {replayAll: !findingId});
     if (prior) {
+      if (authorization?.trim() !== prior.authorization) throw Error('The recorded authorization differs. Start a fresh review to change it.');
       if (expectedDiagnosisHash !== undefined && prior.diagnosisHash !== expectedDiagnosisHash) {
         throw Error('The diagnosis changed after the authorized finding was selected.');
       }
@@ -1212,6 +1252,7 @@ export async function saveRepairScope(directory, { findingId, expectedDiagnosisH
     }
     const candidates = repairCandidates(selected, assessments);
     const request = {version:'0.1', authority:'user-delegated', selection, requestedAt:new Date().toISOString(), findingIds:selected.map(item=>item.id), diagnosisHash, candidates,...(run.manifest.findingAssessments?{assessmentHash:run.manifest.findingAssessments.hash}:{})};
+    if (authorization !== undefined) request.authorization = authorization.trim();
     await writeJson(join(directory,'repair-request.json'), request);
     const id = 'AUTOMATIC_REPAIR';
     run.spec.evidence = [...run.spec.evidence.filter(item=>!item.id.startsWith('repair:')), ...evidence.values()];
@@ -1232,6 +1273,7 @@ export async function confirmFinding(directory, findingId, verdict, note) {
   return withRunLock(directory, async () => {
     const run = await loadRun(directory);
     if (!run.manifest.captures.before) throw new Error('Capture the baseline before confirming a finding.');
+    if (verdict === 'supported' && readOnlyOrigin(run.manifest)) throw Error('This review is read-only. Use repair-scope --finding ID --authorization TEXT after explicit authorization.');
     if (!['supported', 'stale'].includes(verdict)) throw new Error('Verdict must be supported or stale.');
     if (typeof note !== 'string' || !note.trim()) throw new Error('A confirmation note is required.');
     if (note.trim().length > 10000) throw new Error('Confirmation note must be at most 10000 characters.');
@@ -1291,6 +1333,12 @@ export async function saveEvaluation(directory, evaluation) {
       throw new Error('Both captures are required for evaluation.');
     }
     if (run.manifest.evaluation) throw new Error('This run is already evaluated; start a new run for another comparison.');
+    const route = run.manifest.plan?.repairRoute;
+    if (route?.mode === 'targeted') {
+      const experience = await experienceFor(run, 'decision');
+      if (verificationHash(route) !== verificationHash(repairRoute(run.manifest,experience))) throw Error('Repair route changed.');
+      evaluation = {...evaluation, targeted:replayTargetedChange(run.manifest, route)};
+    }
     run.manifest.evaluation = evaluation;
     await writeJson(join(run.directory, 'evaluation.json'), evaluation);
     await writeJson(join(run.directory, MANIFEST), run.manifest);
@@ -1308,6 +1356,11 @@ export async function saveJudgment(directory, decision, reason = '') {
     const block = decision === 'accept' ? executionBlock(run.manifest) : null;
     if (block) throw new Error(block.reason);
     if(decision==='accept')await experienceFor(run,'decision');
+    if(decision==='accept' && run.manifest.plan?.repairRoute?.mode==='targeted'){
+      const route = repairRoute(run.manifest,await experienceFor(run,'decision'));
+      const replay = replayTargetedChange(run.manifest,route);
+      if (replay?.status !== 'pass' || verificationHash(replay) !== verificationHash(run.manifest.evaluation.targeted || null)) throw Error('Targeted replay failed, changed or needs evidence.');
+    }
     if(decision==='accept')await readVisualReviewBinding(run,visualQa);
     if(decision==='accept')await readVerificationEvidence(directory,run.manifest);
     if(decision==='accept')await readRemediation(run,{execution:true});

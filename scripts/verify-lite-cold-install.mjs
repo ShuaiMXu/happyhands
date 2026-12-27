@@ -5,6 +5,7 @@ import {tmpdir} from 'node:os';
 import {fileURLToPath,pathToFileURL} from 'node:url';
 import {createHash} from 'node:crypto';
 import {execute,npmCli,options} from './lite-release-utils.mjs';
+import {verifyInstalledFirstReport} from './verify-installed-first-report.mjs';
 
 const root=fileURLToPath(new URL('../',import.meta.url)),hash=bytes=>createHash('sha256').update(bytes).digest('hex');
 const json=async path=>JSON.parse(await readFile(path,'utf8'));
@@ -21,7 +22,8 @@ export async function verifyLiteColdInstall(artifactDirectory,output){
   assert.equal(provenance.schemaVersion,'happyhands-lite-release@1');assert.equal(provenance.sourceDirty,false);
   assert.equal(provenance.sourceRevision,(await run('git',['rev-parse','HEAD'],{cwd:root})).stdout.trim(),'Artifact must come from this exact tested revision.');
   assert.equal(provenance.reproducibility.builds,2);assert.equal(provenance.reproducibility.identicalArchiveSha256,provenance.archive.sha256);
-  assert.match(provenance.archive.filename,/^happyhands-lite-\d+\.\d+\.\d+\.tgz$/);
+  assert.match(provenance.version,/^\d+\.\d+\.\d+(?:-rc\.[1-9]\d*)?$/);
+  assert.equal(provenance.archive.filename,'happyhands-lite-'+provenance.version+'.tgz');
   const expectedNames=[provenance.archive.filename,'bundle.json','release-provenance.json'];
   const checksumLines=(await readFile(join(artifact,'SHA256SUMS'),'utf8')).trim().split('\n');
   assert.equal(checksumLines.length,expectedNames.length);
@@ -78,8 +80,11 @@ export async function verifyLiteColdInstall(artifactDirectory,output){
    assert.equal(hash(await readFile(join(installed,'skills/vendor',expected.id,'source.json'))),expected.inventorySha256);
   }
   assert.ok(await absent(join(installed,'skills/vendor/ojo')));assert.ok(await absent(join(consumer,'ojo-guidance')));
+  const firstReport = await verifyInstalledFirstReport({installed,workspace,consumer,env,run});
   assert.ok(await absent(join(root,'node_modules')),'The proof must leave source dependencies absent.');
   const report={schemaVersion:'happyhands-lite-cold-install@1',status:'passed',platform:process.platform,node:process.version,npm:(await run(process.execPath,[npm,'--version'],{cwd:consumer,env})).stdout.trim(),version:provenance.version,sourceRevision:provenance.sourceRevision,sourceDirty:false,archive:provenance.archive,bundleHash,bundleFiles:manifest.files.length,isolation:{sourceNodeModulesAbsent:true,emptyIndependentCaches:['bootstrap','skill'],artifactInstalledByNpm:true,realInstallSkillDependencies:true,npmExecpathUnset:true,nodePathUnset:true,unrelatedConsumer:true,dependencyLinksAbsent:true},dependencies,skills,guidance:staged.packs.map(pack=>pack.metadata),componentLineageImported:true,ojoVendorPresent:false,commands:['installed-cli --help','installed-cli skills','installed-cli video help','installed stageDesignGuidance public-page + verifyDesignGuidanceSnapshot'],modelCalls:0};
+  report.firstReport = firstReport;
+  report.commands.push('installed-cli quick-review', 'installed-cli next', 'installed-cli review-costs', 'offline browser report');
   await writeFile(reportPath,JSON.stringify(report,null,2)+'\n');return report;
  }catch(error){await writeFile(reportPath,JSON.stringify({schemaVersion:'happyhands-lite-cold-install@1',status:'failed',platform:process.platform,node:process.version,error:error.message},null,2)+'\n');throw error;}
  finally{await writeFile(reportPath+'.log',transcript);await rm(workspace,{recursive:true,force:true,maxRetries:10,retryDelay:200});}

@@ -22,8 +22,15 @@ test('source CLI and installation guides use the release version',async()=>{
  assert.match(stdout,/^pnpm harness execute-finish --run DIRECTORY$/m);
  for(const guide of ['README.md','README.zh-CN.md','docs/lightweight.md']){
   const text=await readFile(join(repo,guide),'utf8');
-  assert.ok(text.includes(`/releases/download/v${version}/happyhands-lite-${version}.tgz happyhands install`),guide);
-  assert.ok(text.includes(`/releases/tag/v${version})`),guide);
+  // A local candidate has no GitHub asset. Its guides must keep the stable
+  // URL and give a separate installation command for the matching local file.
+  const pinned=version.includes('-') ? '1.1.2' : version;
+  if(version.includes('-')){
+   assert.ok(text.includes(`--package=./happyhands-lite-${version}.tgz happyhands install --destination`),guide);
+   assert.ok(!text.includes(`/releases/download/v${version}/`),guide);
+  }
+  assert.ok(text.includes(`/releases/download/v${pinned}/happyhands-lite-${pinned}.tgz happyhands install`),guide);
+  assert.ok(text.includes(`/releases/tag/v${pinned})`),guide);
  }
 });
 test('portable bundle works from a different project and contains complete methods without UI dependencies',async t=>{

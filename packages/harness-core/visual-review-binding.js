@@ -13,7 +13,7 @@ import {assertUnchangedRegressionControls} from './unchanged-regression-control-
 function context(run,review){
   const qa=review.skillId==='visual-qa-evaluator';
   const phases=qa?['before','after']:[...new Set(review.screenshotRefs.map(path=>path.split('/')[0]).filter(phase=>['before','after'].includes(phase)))].sort();
-  return {runId:run.manifest.id,skillId:review.skillId,...(review.brandAssessments?{designSystemExtractions:run.manifest.designSystemExtractions||null}:{}),captures:Object.fromEntries(phases.map(phase=>[phase,run.manifest.captures?.[phase]||null])),
+  return {runId:run.manifest.id,skillId:review.skillId,...(review.brandAssessments||(qa&&run.manifest.designDecision?.traceDesign)?{designSystemExtractions:run.manifest.designSystemExtractions||null}:{}),captures:Object.fromEntries(phases.map(phase=>[phase,run.manifest.captures?.[phase]||null])),
     attachments:(run.manifest.reviewAttachments||[]).filter(attachment=>review.attachmentRefs?.includes(attachment.id)),
     ...(qa?{...(run.manifest.experiencePolicy?{experiencePolicy:run.manifest.experiencePolicy,experienceAudit:run.manifest.experienceAudit,designDecision:run.manifest.designDecision}:{}),project:run.spec.project,foundation:run.spec.designFoundation,foundationApproval:run.manifest.foundationApproval||null,findings:run.spec.findings,evidence:run.spec.evidence,
       ...(run.manifest.plan?.remediation?{remediationResult:run.manifest.execution?.remediation||null}:{}),confirmation:run.manifest.confirmation||null,plan:run.manifest.plan||null,evaluation:run.manifest.evaluation||null,verificationDigest:run.manifest.verificationEvidence?.digest||null}: {})};
@@ -48,6 +48,10 @@ export async function bindVisualReview(run,review,path,expectedHashes={}){
   const originals=[];
   for(const path of paths){
     const hash=verificationHash(await readVerificationFile(run.directory,path,24*1024*1024));
+    if(run.manifest.designDecision?.traceDesign && review.verdict==='pass' && review.designComparison?.verdict==='improved'){
+      const captured=run.manifest.captures[path.split('/')[0]]?.verificationOriginalHashes?.[path];
+      if(captured && hash!==captured)throw Error('Improvement original changed after capture. Collect fresh evidence.');
+    }
     if(expectedHashes[path]&&expectedHashes[path]!==hash)throw Error(attachmentPaths.has(path)?'Visual review attachment or source changed':'Screenshot changed during AI review; capture and review again.');
     originals.push({path,hash});
   }
@@ -81,7 +85,10 @@ export async function readVisualReviewBinding(run,reference,{requireBound=false,
   if(record.schemaVersion!=='0.1'||record.runId!==run.manifest.id||record.reviewPath!==reference.path||record.reviewHash!==verificationHash(reviewBytes)||!Array.isArray(record.originals)||!record.originals.length||record.originals.length>10000)throw Error('Visual review artifact changed or is not bound to this run.');
   const review=JSON.parse(reviewBytes);
   await assertUnchangedRegressionControls(run,review);
-  if(checkContext&&review.skillId==='visual-qa-evaluator'&&(review.reviewer?.type==='model'||review.brandAssessments))assertBrandAssessments(review,await designSystemContext(run));
+  if(checkContext&&review.skillId==='visual-qa-evaluator'){
+    if(review.reviewer?.type==='model'||review.brandAssessments)assertBrandAssessments(review,await designSystemContext(run));
+    else if(run.manifest.designDecision?.traceDesign)await designSystemContext(run);
+  }
   if(review.skillId!==reference.skillId||review.verdict!==reference.verdict||review.reviewedAt!==reference.reviewedAt||JSON.stringify(review.reviewer)!==JSON.stringify(reference.reviewer)||(review.verificationDigest||null)!==(reference.verificationDigest||null))throw Error('Visual review reference changed.');
   if(checkContext&&record.contextHash!==verificationHash(context(run,review)))throw Error('Visual review context changed; collect a fresh review.');
   if(checkContext){assertVisualReview(review,await reviewManifest(run));await assertCriterionFiles(run,review);}

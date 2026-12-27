@@ -36,6 +36,7 @@ export async function diagnoseProduct(directory, {
   costPolicy,
   maxModelCalls,
   preflightOnly = false,
+  probeVision = false,
   trackCosts = false,
   modelIdentity = null,
   retryReason
@@ -77,7 +78,7 @@ export async function diagnoseProduct(directory, {
       if(!verified||verified.foundationChanged)throw Error('Baseline diagnosis context changed; inspect the changed inputs before requesting a new diagnosis.');
       if(diagnosisInputs(previous)!==diagnosisInputs(diagnosis))throw Error('Diagnosis inputs changed; inspect the changed observations or Skill results before requesting a new diagnosis.');
       previousComplete=previous;
-      if(!preflightOnly&&!retryReason?.trim()){
+      if(!preflightOnly&&!probeVision&&!retryReason?.trim()){
         await verifySource?.();
         signal.throwIfAborted();
         await onProgress?.({stage:'diagnosis-reused',reason:'Verified current baseline diagnosis reused without another model call.'});
@@ -85,9 +86,11 @@ export async function diagnoseProduct(directory, {
       }
     }
   }
-  if (preflightOnly) {
+  if (preflightOnly || probeVision) {
     return diagnoseBaseline(directory, diagnosis, {
-      cwd, generate, signal, language, costPolicy, maxModelCalls, preflightOnly: true, trackCosts, modelIdentity, retryReason
+      cwd, generate, signal, language, costPolicy, maxModelCalls, preflightOnly, probeVision, trackCosts, modelIdentity, retryReason,
+      previousCompleteHash: previousComplete ? run.manifest.diagnosis.hash : null,
+      reuseComplete: Boolean(previousComplete && !retryReason?.trim())
     });
   }
   let modelError;

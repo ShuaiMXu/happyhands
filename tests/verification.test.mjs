@@ -70,6 +70,47 @@ test('normal failures cannot pass and auxiliary observations stay supplemental',
   await saveVerificationEvidence(run.directory,{binding,records:[{...record(),status:'fail',result:{status:'fail'},stage:'auxiliary'}]});
   assert.equal((await review(run,root,model())).verdict,'pass');
 });
+test('native metadata correction preserves the original output, evidence and verdict with one call',async t=>{
+  const {run,root,binding}=await fixture(t);
+  const {digest}=await saveVerificationEvidence(run.directory,{binding,records:[record()]});
+  const {records}=await readVerificationEvidence(run.directory,(await loadRun(run.directory)).manifest);
+  const artifact=records[0].artifactId;
+  let attempts=0,raw,session;
+  const result=await review(run,root,async(command,args,options)=>{
+    attempts++;
+    session=options.cwd;
+    await model('needs-evidence')(command,args,options);
+    const path=args[args.indexOf('-o')+1];
+    raw={...JSON.parse(await readFile(path)),verificationRefs:[artifact],attachmentRefs:[artifact]};
+    await writeFile(path,JSON.stringify(raw));
+  },{maxModelCalls:1});
+  assert.equal(attempts,1);
+  assert.equal(result.verdict,'needs-evidence');
+  assert.deepEqual(result.screenshotRefs,raw.screenshotRefs);
+  assert.equal(result.verificationDigest,digest);
+  assert.deepEqual(result.verificationRefs,['menu']);
+  assert.deepEqual(result.attachmentRefs,[]);
+  assert.deepEqual(JSON.parse(await readFile(join(session,'review-result.json'))),raw);
+  const normalized=JSON.parse(await readFile(join(session,'review-normalized.json')));
+  assert.deepEqual(normalized,{...raw,attachmentRefs:[],verificationRefs:['menu']});
+  const provenance=JSON.parse(await readFile(join(session,'review-normalized.provenance.json')));
+  assert.equal(provenance.changes.length,2);
+  assert.equal(provenance.rawInputBytesHash,verificationHash(JSON.stringify(raw)));
+});
+test('a one-image probe catches verification UUID confusion without publishing QA',async t=>{
+  const {run,root,binding}=await fixture(t);
+  await saveVerificationEvidence(run.directory,{binding,records:[record()]});
+  let calls=0;
+  await assert.rejects(review(run,root,async(_command,args,options)=>{
+    calls++;
+    assert.ok(options.input.includes('"recordId":"menu"'));
+    assert.equal(args.filter(flag=>flag==='-i').length,1);
+    await writeFile(args[args.indexOf('-o')+1],JSON.stringify({inspected:true,reference:'before/menu--mobile.png',
+      width:1,height:1,verificationRefs:['menu'],attachmentRefs:['menu']}));
+  },{probeVision:true,maxModelCalls:1}),/mixed verification record IDs/);
+  assert.equal(calls,1);
+  assert.equal((await loadRun(run.directory)).manifest.visualReviews.length,0);
+});
 test('the CLI withholds automatic model review when a required specialist check already failed',async t=>{
   const {execFile}=await import('node:child_process'),{promisify}=await import('node:util');
   const execute=promisify(execFile);

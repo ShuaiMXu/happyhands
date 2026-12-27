@@ -119,7 +119,10 @@ test('unverified candidates remain unmodified; all excluded candidates end with 
  assert.equal(workflowState(run.manifest).stage,'needs-diagnosis-report');
  const report=await buildRunReport({directory});assert.equal(report.findings,0);
  assert.equal(workflowState((await loadRun(directory)).manifest).stage,'complete');
- const html=await readFile(report.path,'utf8');assert.match(html,/needs-evidence/);assert.match(html,/not-issue/);assert.match(html,/not human acceptance/);
+ const html=await readFile(report.path,'utf8');
+ assert.match(html,/needs-evidence/);
+ assert.match(html,/not-issue/);
+ assert.match(html,/Operator assessments do not grant human acceptance\./);
  assert.equal(await readFile(join(directory,'diagnosis.json'),'utf8'),original);
  const exported=await exportRun({directory,outputRoot:join(root,'export')});
  const ref=(await loadRun(directory)).manifest.findingAssessments;

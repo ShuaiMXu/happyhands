@@ -8,11 +8,12 @@ import {runHandler} from '../skill-core/handlers.js';
 import {buildDesignSystemExtraction,snapshotHash,designSystemContext} from '../skill-core/design-system.js';
 import {captureOnce,loadRun,saveCapture,saveDesignSystemExtraction} from './store.js';
 import {inspectRepository} from './onboard.js';
+import {CURRENT_EXPERIENCE_POLICY} from './experience-contract.js';
 
 // Both UI and CLI use this capture boundary. Source is sampled on each side of
 // the real browser capture; later source cannot be attached to an older image.
 export async function captureWithDesignSystem({directory,repo,phase,capture,signal,scan=sourceFiles,inspect=inspectRepository,bindVerificationSource=false,verificationUrl,fingerprintPreview=verificationPreviewFingerprint,fingerprint=repositoryFingerprint,extract=true}) {
-  return captureOnce(directory,phase,async()=>{
+  return captureOnce(directory,phase,async manifest=>{
     signal?.throwIfAborted();
     if(!extract&&!bindVerificationSource)throw Error('Capture without design-system extraction requires complete source and original-image binding.');
     // Retain the digest, not a second full copy of a large source scan, while
@@ -38,6 +39,10 @@ export async function captureWithDesignSystem({directory,repo,phase,capture,sign
         if(await fingerprintPreview(verificationUrl)!==previewBefore)throw Error('Verification preview changed during capture.');
         result.verificationPreviewFingerprint=previewBefore;
         result.verificationSource=repositoryMetadata(repositoryAfter);
+      }
+      // The audit goal is chosen after baseline capture. Keep original hashes
+      // for later comparisons without opting ordinary repairs into specialist checks.
+      if(bindVerificationSource || (manifest.experiencePolicy===CURRENT_EXPERIENCE_POLICY && result.incrementalSource.status==='bound')){
         result.verificationOriginalHashes={};
         for(const screenshot of captureOriginals(result))result.verificationOriginalHashes[screenshot]=verificationHash(await readVerificationFile(directory,screenshot,24*1024*1024));
       }

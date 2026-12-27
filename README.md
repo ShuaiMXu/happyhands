@@ -27,6 +27,32 @@ https://github.com/user-attachments/assets/19607c8f-3fb4-4db5-826e-ff664980dbce
 
 ## Install
 
+### Local candidate 1.2.0-rc.4
+
+**Start with one UI check.** Supply a local preview, Node 22.15+ and Chrome or add `--browser msedge`. From the UI archive directory, replace the URL and optional selector.
+
+```sh
+npx --yes --package=./happyhands-ui-1.2.0-rc.4.tgz happyhands ui --url http://127.0.0.1:3000/ --target "#gallery"
+```
+
+Open the returned `report.html` to inspect desktop and phone images. For a safe local dialog, replace `--target "#gallery"` with `--trigger "#open-photo" --dialog "#reader" --image "figure img"`. The check opens the dialog twice to test Escape, the close button, focus return and image fit. Never choose a control that writes data or confirms an external action.
+
+For a shadcn/ui project, add `--project ./app --component dialog` to check `components.json`, UI aliases and local component candidates. Use `--component @shadcn/dialog` only in a trusted project to allow a missing component lookup via its installed [official registry SDK](https://ui.shadcn.com/docs/registry/api-reference). This loads project code and can request the item name and style online. The CLI never installs components. Confirm actual imports and theme files. Expand the report to compare dialog parts separately from the trigger.
+
+For an inspection, stop here. For a user-authorized edit, change the smallest relevant component in the project and repeat once with the same arguments plus `--before FIRST_DIRECTORY`. The UI command makes no source changes or model calls. A measured pass covers the named checks only.
+
+To install this Skill, run `npx --yes --package=./happyhands-ui-1.2.0-rc.4.tgz happyhands install --destination ./happyhands-ui`. For shared controls, writes, historical runs or independent review, use the full `happyhands-lite` distribution and its [workflow](docs/harness.md).
+
+<details><summary>Optional full installation</summary>
+
+```sh
+npx --yes --package=./happyhands-lite-1.2.0-rc.4.tgz happyhands install --destination ./happyhands-full
+```
+
+</details>
+
+### Published stable release 1.1.2
+
 Run this in the product repository with Node.js 22.15+ and npm. By default, the lightweight Skill installs for your Codex user account.
 
 ```sh

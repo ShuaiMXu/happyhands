@@ -1,6 +1,6 @@
 {
   "name": "happyhands",
-  "version": "1.1.2",
+  "version": "1.2.0-rc.4",
   "private": true,
   "type": "module",
   "packageManager": "pnpm@11.19.0",
@@ -9,6 +9,7 @@
   },
   "scripts": {
     "build": "node scripts/verify-design-contract.mjs && node scripts/build-lite.mjs",
+    "build:ui": "node scripts/build-ui.mjs",
     "design:check": "node scripts/verify-design-contract.mjs",
     "harness": "node scripts/harness.mjs",
     "test": "node --run test:unit",

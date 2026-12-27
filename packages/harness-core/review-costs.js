@@ -23,12 +23,18 @@ export function summarizeReviewCosts(record){
 }
 
 export function summarizeCostsByStage(record){
- const byStage={};
+ const byStage=Object.create(null);
  for(const original of record.calls||[]){
   const call=original.reconciliation?{...original,state:'settled',usage:original.reconciliation.usage,outcome:original.reconciliation.execution}:original;
   const bucketKey=String(call.stage||'review').split(':')[0];
-  const bucket=(byStage[bucketKey]||={calls:0,inputTokens:0,cachedInputTokens:0,outputTokens:0,unknownUsage:0,pending:0,uncachedInputTokens:0});
+  const bucket=(byStage[bucketKey]||={calls:0,inputTokens:0,cachedInputTokens:0,outputTokens:0,unknownUsage:0,pending:0,uncachedInputTokens:0,plannedImages:0,unknownImageCounts:0,probes:0,failed:0,retries:0,elapsedMs:0});
   bucket.calls++;
+  if(call.imageCount!==undefined)bucket.plannedImages+=call.imageCount;
+  else bucket.unknownImageCounts++;
+  if(call.stage?.endsWith(':vision-probe'))bucket.probes++;
+  if(call.error || ['failed','uncertain'].includes(call.outcome))bucket.failed++;
+  if(call.retryReason)bucket.retries++;
+  if(call.settledAt)bucket.elapsedMs+=Math.max(0,Date.parse(call.settledAt)-Date.parse(call.reservedAt));
   if(call.state==='reserved'){bucket.pending++;continue;}
   if(!call.usage){bucket.unknownUsage++;continue;}
   bucket.inputTokens+=call.usage.input_tokens;bucket.cachedInputTokens+=call.usage.cached_input_tokens;bucket.outputTokens+=call.usage.output_tokens;
@@ -57,7 +63,7 @@ export function estimateTextTokens(byteLength){
 }
 
 // Detect accidental base64-encoded PNG payloads dumped into tool text events (#34).
-const PNG_BASE64_TEXT_RE = /iVBORw0KGgo[A-Za-z0-9+/=]{2048,}/;
+const PNG_BASE64_TEXT_RE = /iVBORw0KGgo[A-Za-z0-9+/=]{32,}/;
 export function detectBase64ImageInText(text){
  return PNG_BASE64_TEXT_RE.test(String(text??''));
 }
@@ -104,8 +110,9 @@ export async function configureReviewCosts(directory,policy,reason){
  assertCostPolicy(policy);if(!reason?.trim()||reason.length>2000)throw Error('Budget changes require a bounded reason.');
  return withRunLock(directory,async()=>{const run=await loadRun(directory);try{await readVerificationFile(directory,'continuation-next.json',256*1024);throw Error('Configure the active successor budget, not its frozen predecessor.');}catch(e){if(e.code!=='ENOENT')throw e;}const record=await readReviewCosts(directory)||await initialCosts(run);if(summarizeReviewCosts(record).pending)throw Error('Settle the pending model call before changing its budget policy.');record.policyChanges.push({at:new Date().toISOString(),previous:record.policy,policy,reason});record.policy={...policy};return persist(run,record);});
 }
-export async function reserveReviewCall(directory,{key,stage,policy,deduplicate=false,retryReason,modelIdentity=null}){
+export async function reserveReviewCall(directory,{key,stage,policy,deduplicate=false,retryReason,modelIdentity=null,imageCount}){
  if(!/^[a-f0-9]{64}$/.test(key)||!stage?.trim())throw Error('Invalid model call identity.');
+ if(imageCount!==undefined&&(!Number.isSafeInteger(imageCount)||imageCount<0))throw Error('Invalid model image count.');
  return withRunLock(directory,async()=>{
   const run=await loadRun(directory);
   try{await readVerificationFile(directory,'continuation-next.json',256*1024);throw Error('This run has a continuation; do not spend against a frozen predecessor.');}catch(e){if(e.code!=='ENOENT')throw e;}
@@ -123,7 +130,7 @@ export async function reserveReviewCall(directory,{key,stage,policy,deduplicate=
   if(Object.keys(limits).length&&totals.unmeasuredHistory)throw Error('Historical review usage is unmeasured; a complete task budget cannot be claimed.');
   if((limits.maxInputTokens!==undefined||limits.maxOutputTokens!==undefined)&&totals.unknownUsage)throw Error('Previous model usage is unknown; token budget blocks the next call.');
   if(limits.maxInputTokens!==undefined&&totals.inputTokens>=limits.maxInputTokens||limits.maxOutputTokens!==undefined&&totals.outputTokens>=limits.maxOutputTokens)throw Error('Cumulative review token budget exhausted before the next call.');
-  const call={id:randomUUID(),key,stage,...(modelIdentity?{modelIdentity}:{}),...(retryReason?{retryReason}:{}),state:'reserved',ownerPid:process.pid,reservedAt:new Date().toISOString()};record.calls.push(call);await persist(run,record,{reserveSettlement:true});return call.id;
+  const call={id:randomUUID(),key,stage,imageCount,...(modelIdentity?{modelIdentity}:{}),...(retryReason?{retryReason}:{}),state:'reserved',ownerPid:process.pid,reservedAt:new Date().toISOString()};record.calls.push(call);await persist(run,record,{reserveSettlement:true});return call.id;
  });
 }
 export async function settleReviewCall(directory,id,{usage=null,outcome='completed',error=null,diagnosisBatchHash}={}){
@@ -151,7 +158,7 @@ export function reviewUsageCollector(){
   const lineLimit = 256 * 1024;
   const largeItemEvent = /^\s*\{\s*"type"\s*:\s*"item\.(?:started|updated|completed)"\s*,/;
   const summaries = new Map();
-  let tail = '', invalid = false, discarding = false, base64TextLeak = false;
+  let tail = '', invalid = false, discarding = false, base64TextLeak = false, leakTail = '';
 
   function readLine(text) {
     if (detectBase64ImageInText(text)) base64TextLeak = true;
@@ -177,7 +184,10 @@ export function reviewUsageCollector(){
 
   return {
     push(chunk) {
-      if (detectBase64ImageInText(chunk)) base64TextLeak = true;
+      // Check split image prefixes even while discarding oversized events.
+      const probe = leakTail + String(chunk);
+      if (detectBase64ImageInText(probe)) base64TextLeak = true;
+      leakTail = probe.slice(-48);
       const parts = String(chunk).split('\n');
       for (const [index, part] of parts.entries()) {
         if (invalid) return;

@@ -1,0 +1,10 @@
+import {resolve} from 'node:path';
+import {prepare,trial} from './experiment.mjs';
+const [command,directory,option]=process.argv.slice(2);
+if(!directory)throw Error('Expected prepare DIR MODEL, run DIR N or summarize DIR');
+const output=resolve(directory);
+if(command==='prepare')console.log(await prepare(output,option));
+else if(command==='run')console.log(JSON.stringify(await trial(output,Number(option))));
+else if(command==='summarize')console.log(await (await import('./results.mjs')).summarize(output));
+else if(command==='blind'&&option)console.log(await (await import('./results.mjs')).blind(output,resolve(option)));
+else throw Error('Use prepare, run, summarize or blind.');

@@ -61,7 +61,7 @@ test('approved scoped memory follows a verified source check across linked check
   assert.deepEqual([verified.status,verified.result,verified.evidence.states],['executed','pass',['feature.mjs']]);
   const report=JSON.parse(await p.invoke('report','--run',run));
   const html=await readFile(report.path,'utf8');
-  assert.match(html,/parse-error<\/dt><dd>executed · pass/);
+  assert.match(html,/parse-error<\/dt><dd>executed — pass/);
   assert.match(html,/Independent visual QA<\/th><td>not-reviewed/);
   const sourcePath=join(prior.directory,'run.json');
   await writeFile(sourcePath,JSON.stringify({...source.manifest,technicalEvidence:baseline.technicalEvidence}));

@@ -1,17 +1,24 @@
 #!/usr/bin/env node
 import {fileURLToPath,pathToFileURL} from 'node:url';
 import {resolve,join} from 'node:path';
-import {access} from 'node:fs/promises';
+import {access,readFile} from 'node:fs/promises';
 import {installSkill,run} from '../lib/install.mjs';
 const skillRoot=fileURLToPath(new URL('../',import.meta.url));
-async function root(){try{await access(join(skillRoot,'scripts/harness.mjs'));return skillRoot;}catch{return resolve(skillRoot,'../..');}}
+async function root(){try{await access(join(skillRoot,'packages/harness-core/ui-check.js'));return skillRoot;}catch{return resolve(skillRoot,'../..');}}
 function options(args){const result={};for(let i=0;i<args.length;i+=2){if(!/^--[a-z-]+$/.test(args[i])||!args[i+1]||args[i+1].startsWith('--'))throw Error('Expected --option VALUE.');const key=args[i].slice(2);if(Object.hasOwn(result,key))throw Error('Duplicate option: '+key);result[key]=args[i+1];}return result;}
 try{
  const [requestedCommand='help',...args]=process.argv.slice(2),runtime=await root();
  const command=['--help','-h'].includes(requestedCommand)?'help':requestedCommand;
- if(command==='install'){
+ const compact=JSON.parse(await readFile(join(runtime,'package.json'),'utf8')).name==='happyhands-ui';
+ if(command==='ui'||(compact&&command==='help')){
+  const {uiCommand,uiHelp}=await import(pathToFileURL(join(runtime,'packages/harness-core/ui-check.js')).href);
+  if(command==='help'||['--help','-h'].includes(args[0]))console.log(uiHelp);
+  else await uiCommand(options(args));
+ }else if(command==='install'){
   const opts=options(args);if(Object.keys(opts).some(key=>!['agent','scope','destination'].includes(key)))throw Error('Install supports --agent, --scope and --destination.');
   console.log(JSON.stringify(await installSkill({source:runtime,agent:opts.agent,scope:opts.scope,destination:opts.destination}),null,2));
+ }else if(compact){
+  throw Error('This UI package supports ui and install. Use the full HappyHands package for '+command+'.');
  }else if(command==='doctor'){
   const opts=options(args);
   if(Object.keys(opts).some(key=>!['agent','repo','url'].includes(key)))throw Error('Doctor supports --agent ID, --repo PATH and --url URL.');

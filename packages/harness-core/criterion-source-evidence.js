@@ -6,9 +6,10 @@ export async function criterionSourceChanges(run) {
   return repositoryChanges(before.files, after.files).map(change => change.path);
 }
 
-export async function assertCriterionFiles(run, review) {
+export async function assertCriterionFiles(run, review, {includeChanges=false}={}) {
   const cited = review.criterionAssessments?.flatMap(row => row.changedFiles) || [];
-  if (!cited.length) return;
+  if (!cited.length && !includeChanges) return;
   const actual = new Set(await criterionSourceChanges(run));
   if (cited.some(path => !actual.has(path))) throw Error('Criterion cites a file without a recorded change between the captured sources.');
+  return actual;
 }

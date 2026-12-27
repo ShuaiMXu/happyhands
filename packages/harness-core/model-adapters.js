@@ -11,6 +11,7 @@ import {readFile, writeFile} from 'node:fs/promises';
 import {customAgent, claudeCanRunBare} from './agents.js';
 import {runApiModel, anthropicUsage, apiVisionCapability, assertVisualInput, builtInApiConfig, declaredApiConfig, declaredModelIds, defaultModelAgent} from './api-models.js';
 import {inspectCodexVision} from './codex-vision.js';
+import {detectBase64ImageInText} from './review-costs.js';
 
 export const DEFAULT_MODEL_AGENT = 'codex';
 export {defaultModelAgent};
@@ -203,6 +204,23 @@ export function adaptModelLauncher(generate, id = defaultModelAgent(), options =
   return launch;
 }
 
+// A Claude CLI response normally forwards only the usage summary to the
+// ledger. Check discarded tool text too, while retaining valid typed images.
+function encodedImageInCliText(line) {
+  if (!detectBase64ImageInText(line)) return false;
+  let event;
+  try { event = JSON.parse(line); } catch { return true; }
+  const pending = [event];
+  while (pending.length) {
+    const value = pending.pop();
+    if (typeof value === 'string' && detectBase64ImageInText(value)) return true;
+    if (!value || typeof value !== 'object') continue;
+    if (value.type === 'image' && value.source?.type === 'base64') continue;
+    for (const item of Object.values(value)) pending.push(item);
+  }
+  return false;
+}
+
 async function runCliRequest(adapter, request, launchOptions, generate) {
   const input = String(launchOptions.input ?? '') + (adapter.imagesInPrompt === false ? await outputContract({...request, images: []}) : await outputContract(request));
   let tail = '';
@@ -219,6 +237,9 @@ async function runCliRequest(adapter, request, launchOptions, generate) {
   // Translate usage to the event shape consumed by the review cost ledger.
   if (usage !== undefined) launchOptions.onOutput?.(JSON.stringify({type: 'turn.completed', usage}) + '\n');
   else launchOptions.onOutput?.(lines.join('\n') + '\n');
+  if (request.images.length && lines.some(encodedImageInCliText)) {
+    throw Error('The image adapter emitted base64-encoded PNG bytes as plain text. Check its image input configuration.');
+  }
   if (request.resultFile) await writeFile(request.resultFile, JSON.stringify(extractJsonObject(text), null, 2));
   return text;
 }

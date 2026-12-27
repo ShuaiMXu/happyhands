@@ -65,7 +65,7 @@ test('a verified zero-candidate diagnosis delivers a report then ends the actual
   const html = await readFile(join(directory, 'report.html'), 'utf8');
   assert.match(html, /No reportable repair candidates/);
   assert.match(html, /does not establish a quality pass/);
-  assert.match(html, /not requested · no change submitted for acceptance/);
+  assert.match(html, /not requested — no change submitted for acceptance/);
   assert.match(html, /Only the synthetic captured state/);
   await exportRun({directory, outputRoot:join(root, 'public')});
   assert.equal(await readFile(join(root, 'public', complete.manifest.id, 'report.html'), 'utf8'), html);

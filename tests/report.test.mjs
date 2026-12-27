@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdir, readFile} from 'node:fs/promises';
+import {mkdir, readFile, writeFile} from 'node:fs/promises';
 import {reportFixture as fixture} from './helpers/report.mjs';
 import {join} from 'node:path';
 import {buildRunReport, escapeHtml} from '../packages/harness-core/report.js';
@@ -33,4 +33,31 @@ test('a report can be written outside the run directory', async t => {
   const result = await buildRunReport({directory, outputPath: target});
   assert.equal(result.path, target);
   assert.match(await readFile(target, 'utf8'), /report-test/);
+});
+
+test('a first render shows the after capture without asking for a baseline', async t => {
+  const directory = await fixture(t);
+  const path = join(directory, 'run.json');
+  const manifest = JSON.parse(await readFile(path, 'utf8'));
+  delete manifest.captures.before;
+  await writeFile(path, JSON.stringify(manifest));
+  const result = await buildRunReport({directory});
+  const html = await readFile(result.path, 'utf8');
+  assert.equal(result.images, 1);
+  assert.match(html, /First render/);
+  assert.match(html, /alt="after"/);
+  assert.doesNotMatch(html, /<div class="missing"|alt="before"/);
+});
+
+test('an unmatched state on either side remains visible and is never paired across states', async t => {
+  const directory = await fixture(t);
+  const path = join(directory, 'run.json');
+  const manifest = JSON.parse(await readFile(path, 'utf8'));
+  manifest.captures.after.states[0].stateId = 'saved';
+  await writeFile(path, JSON.stringify(manifest));
+  const result = await buildRunReport({directory});
+  const html = await readFile(result.path, 'utf8');
+  assert.equal(result.images, 2);
+  assert.equal(html.match(/No screenshot recorded for this state/g)?.length, 2);
+  assert.match(html, /id="capture-0"[\s\S]*?alt="before"[\s\S]*?id="capture-1"[\s\S]*?alt="after"/);
 });
